@@ -23,7 +23,7 @@ export const ISLE_SHOTS = [
   'bonus',
   'win',
 ] as const;
-export const ISLE_LOOPS = ['waves', 'music'] as const;
+export const ISLE_LOOPS = ['music'] as const;
 export type IsleShot = (typeof ISLE_SHOTS)[number];
 export type IsleLoop = (typeof ISLE_LOOPS)[number];
 

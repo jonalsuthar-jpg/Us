@@ -49,6 +49,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DevCardDialog, ResourceChooser } from './dev-cards';
 import { FlyCards, Notifications } from './effects';
+import { AdaptiveResolution, gpuFit, startDpr } from './gpu';
 import { IsleKeyframes } from './kit';
 import { DiscardPanel, Log, Results, StealPanel } from './panels';
 import { BuildPanel, CornerButtons, DevelopmentCardHand, DiceController, PlayerPanel, ResourceHand, TopBar, TurnCard } from './table-parts';
@@ -66,7 +67,7 @@ export interface IsleTableProps {
   sound?: IsleSound | null;
   /** All sound off. */
   muted?: boolean;
-  /** The tune under the waves. */
+  /** The tune. */
   music?: boolean;
   onToggleSound?: () => void;
   onToggleMusic?: () => void;
@@ -91,7 +92,7 @@ export function IsleTable({
   me,
   onMove,
   botThinking = null,
-  quality = 'medium',
+  quality: askedQuality,
   onNewGame,
   onExit,
   sound = null,
@@ -100,6 +101,10 @@ export function IsleTable({
   onToggleSound,
   onToggleMusic,
 }: IsleTableProps) {
+  // What this computer's graphics can take (see gpu.tsx): asked once, before the board first draws.
+  const [fit] = useState(gpuFit);
+  const quality = askedQuality ?? fit.quality;
+  const [dpr, setDpr] = useState(() => startDpr(fit));
   const [mode, setMode] = useState<Mode>(IDLE);
   const live = settleMode(state, me, mode);
   const view = useMemo(() => tableView(state, me, live), [state, me, live]);
@@ -164,12 +169,11 @@ export function IsleTable({
     const timers = cueTimers.current;
     return () => timers.forEach(clearTimeout);
   }, []);
-  // The sea all the time, the tune when it's on.
+  // The tune, when it's on.
   useEffect(() => {
     if (!sound) return;
     sound.setMaster(muted ? 0 : 1);
-    sound.loop('waves', 0.3);
-    sound.loop('music', music ? 0.22 : 0);
+    sound.loop('music', music ? 0.4 : 0);
   }, [sound, muted, music]);
 
   const move = useCallback(
@@ -261,19 +265,21 @@ export function IsleTable({
       <IsleKeyframes />
       <BoardSurface api={api} onTap={tap} onPoint={point} hovering={!!hover}>
         {/*
-          Drawn at the screen's own pixel density (capped at 2), antialiased; the camera's near and far planes sit
+          Drawn at the screen's own pixel density (capped at 2, or 1.5 on a built-in chip), antialiased only on a
+          strong chip, and lower when frames come slowly (gpu.tsx); the camera's near and far planes sit
           just around the board's range (it's never nearer than 5 or further than ~60), which keeps depth precise
           enough that nothing flickers against what it rests on.
         */}
         <Canvas
           shadows={quality !== 'low'}
-          dpr={[1, 2]}
-          gl={{ antialias: true, powerPreference: 'high-performance' }}
+          dpr={dpr}
+          gl={{ antialias: fit.antialias, powerPreference: 'high-performance' }}
           camera={{ fov: 40, near: 1, far: 90 }}
           resize={{ debounce: 0 }}
           style={{ pointerEvents: 'none' }}
         >
           <IsleBoard state={state} marks={view.marks} quality={quality} onReady={onReady} hexArt={HEX_ART} showDice={false} hover={boardHover} inset={inset} />
+          <AdaptiveResolution dpr={dpr} maxDpr={fit.maxDpr} onChange={setDpr} />
           {perf ? <IslePerf onStats={setStats} /> : null}
         </Canvas>
       </BoardSurface>

@@ -3,8 +3,8 @@
  * Isle's sounds, made in code (nothing recorded, nothing to license): dice
  * rattling and tumbling onto a wooden raft, pieces clacking onto the board,
  * cards, a coin-bright chime when cards come in, the robber's thud, a bell
- * for your turn, a fanfare for the win, waves with gulls, and a gentle
- * plucked tune to play under it all.
+ * for your turn and a fanfare for the win. The music is made separately
+ * (scripts/generate-isle-music.py).
  *
  * Writes 22 kHz mono WAVs to apps/mobile/assets/isle/ (bundled with the
  * app) and apps/web/public/isle/sounds/.
@@ -119,14 +119,6 @@ function pluck(freq, s, damp = 0.996, bright = 0.5) {
 /** A soft bell: a few inharmonic partials, long decay. */
 const bell = (freq, s = 1.2, decay = 0.4) => tone(freq, s, { decay, attack: 0.002, partials: [[1, 1], [2.0, 0.35], [2.76, 0.18], [5.4, 0.06]] });
 const note = (n) => 440 * Math.pow(2, (n - 69) / 12);
-/** A loop that joins without a click: the tail fades into the start. */
-function seamless(x, fade = 0.5) {
-  const f = len(fade);
-  const body = x.slice(0, x.length - f);
-  for (let i = 0; i < f; i++) body[i] = body[i] * (i / f) + x[x.length - f + i] * (1 - i / f);
-  return body;
-}
-
 // ---- Dice: shaken, thrown, bouncing on the raft, settling (timed to the board's 1.15 s tumble) ----
 
 {
@@ -241,70 +233,4 @@ wav('steal', swish(0.26, 5200, 900, 1));
   }
   for (const n of [60, 64, 67, 72]) put(x, tone(note(n), 2.0, { decay: 0.9, attack: 0.05, shape: 'tri' }), 1.08, 0.18);
   wav('win', x);
-}
-
-// ---- Loops: the sea, and a tune -----------------------------------------------------------
-
-{
-  // Waves: low surf breathing in and out every few seconds, and a gull now and then.
-  const S = 9;
-  const surf = lowpass(noise(S + 0.6), 900);
-  const hiss = bandpass(noise(S + 0.6), 1500, 4000);
-  const x = surf.map((v, i) => {
-    const t = i / RATE;
-    const swell = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin((TAU * t) / 4.6 - 1.2), 2);
-    return v * swell * 0.9 + hiss[i] * Math.pow(swell, 3) * 0.25;
-  });
-  const gull = (at, base) => {
-    for (let k = 0; k < 2; k++) {
-      const c = Array.from({ length: len(0.28) }, (_, i) => {
-        const t = i / RATE;
-        const f = base * (1.35 - 0.55 * (t / 0.28));
-        return Math.sin(TAU * f * t + 2.5 * Math.sin(TAU * 7 * t)) * Math.sin(Math.PI * (t / 0.28));
-      });
-      put(x, highpass(c, 600), at + k * 0.34, 0.05);
-    }
-  };
-  gull(2.3, 1700);
-  gull(6.4, 1900);
-  wav('waves', seamless(x, 0.6), true);
-}
-{
-  // A gentle plucked tune: D, Bm, G, A twice over (96 bpm, 8 bars), harp-like arpeggios and a melody.
-  const BPM = 96;
-  const beat = 60 / BPM;
-  const bars = 8;
-  const S = bars * 4 * beat;
-  const x = silence(S + 1.2);
-  const chords = [
-    [50, 57, 62, 66],
-    [47, 54, 59, 62],
-    [43, 50, 55, 59],
-    [45, 52, 57, 61],
-  ];
-  for (let b = 0; b < bars; b++) {
-    const ch = chords[b % 4];
-    const t0 = b * 4 * beat;
-    put(x, pluck(note(ch[0] - 12), 3.2, 0.998, 0.3), t0, 0.55);
-    // Arpeggio in eighths.
-    const arp = [ch[1], ch[2], ch[3], ch[2], ch[1] + 12, ch[2], ch[3], ch[2]];
-    arp.forEach((n, k) => put(x, pluck(note(n), 1.4, 0.996, 0.4), t0 + k * (beat / 2), 0.22));
-  }
-  // The melody over it (bar, beat, midi note, beats long).
-  const tune = [
-    [0, 0, 74, 1.5], [0, 1.5, 76, 0.5], [0, 2, 78, 2],
-    [1, 0, 76, 1], [1, 1, 74, 1], [1, 2, 71, 2],
-    [2, 0, 74, 1.5], [2, 1.5, 71, 0.5], [2, 2, 67, 2],
-    [3, 0, 69, 1], [3, 1, 71, 1], [3, 2, 73, 2],
-    [4, 0, 78, 1.5], [4, 1.5, 76, 0.5], [4, 2, 74, 2],
-    [5, 0, 71, 1], [5, 1, 74, 1], [5, 2, 78, 2],
-    [6, 0, 79, 1.5], [6, 1.5, 78, 0.5], [6, 2, 76, 1], [6, 3, 74, 1],
-    [7, 0, 73, 2], [7, 2, 69, 2],
-  ];
-  for (const [b, at, n, d] of tune) put(x, pluck(note(n), d * beat + 1.2, 0.997, 0.7), (b * 4 + at) * beat, 0.3);
-  // Fold the ringing tail back into the start so it loops cleanly.
-  const loop = x.slice(0, len(S));
-  const tail = x.slice(len(S));
-  for (let i = 0; i < tail.length; i++) loop[i] += tail[i];
-  wav('music', lowpass(loop, 5200), true);
 }

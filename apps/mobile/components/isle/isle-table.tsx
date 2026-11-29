@@ -95,7 +95,7 @@ export interface IsleTableProps {
   sound?: IsleSound | null;
   /** All sound off. */
   muted?: boolean;
-  /** The tune under the waves. */
+  /** The tune. */
   music?: boolean;
   onToggleSound?: () => void;
   onToggleMusic?: () => void;
@@ -181,12 +181,11 @@ export function IsleTable({
     const timers = cueTimers.current;
     return () => timers.forEach(clearTimeout);
   }, []);
-  // The sea all the time, the tune when it's on.
+  // The tune, when it's on.
   useEffect(() => {
     if (!sound) return;
     sound.setMaster(muted ? 0 : 1);
-    sound.loop('waves', 0.3);
-    sound.loop('music', music ? 0.22 : 0);
+    sound.loop('music', music ? 0.4 : 0);
   }, [sound, muted, music]);
 
   const move = useCallback(

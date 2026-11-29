@@ -12,7 +12,7 @@ export function webIsleSound(base = '/isle/sounds'): IsleSound {
   const buffers = new Map<string, AudioBuffer>();
   const wanted = new Map<IsleLoop, number>();
   for (const name of [...ISLE_SHOTS, ...ISLE_LOOPS]) {
-    void fetch(`${base}/${name}.wav`)
+    void fetch(`${base}/${name}.${name === 'music' ? 'mp3' : 'wav'}`)
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
       .then((b) => ctx.decodeAudioData(b))
       .then((buf) => {

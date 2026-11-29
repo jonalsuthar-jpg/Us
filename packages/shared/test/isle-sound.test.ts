@@ -17,8 +17,8 @@ const next = (s: IsleState) => {
 describe('isle sounds', () => {
   it('has every sound file in both apps', () => {
     for (const n of [...ISLE_SHOTS, ...ISLE_LOOPS]) {
-      expect(existsSync(new URL(`../../../apps/mobile/assets/isle/${n}.wav`, import.meta.url))).toBe(true);
-      expect(existsSync(new URL(`../../../apps/web/public/isle/sounds/${n}.wav`, import.meta.url))).toBe(true);
+      expect(existsSync(new URL(`../../../apps/mobile/assets/isle/${n}.${n === 'music' ? 'mp3' : 'wav'}`, import.meta.url))).toBe(true);
+      expect(existsSync(new URL(`../../../apps/web/public/isle/sounds/${n}.${n === 'music' ? 'mp3' : 'wav'}`, import.meta.url))).toBe(true);
     }
   });
 

@@ -18,8 +18,8 @@ const FILES: Record<IsleShot | IsleLoop, number> = {
   turn: require('../assets/isle/turn.wav'),
   bonus: require('../assets/isle/bonus.wav'),
   win: require('../assets/isle/win.wav'),
-  waves: require('../assets/isle/waves.wav'),
-  music: require('../assets/isle/music.wav'),
+  // The tune is made by scripts/generate-isle-music.py.
+  music: require('../assets/isle/music.mp3'),
 };
 
 /**
