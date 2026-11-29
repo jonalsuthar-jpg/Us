@@ -49,7 +49,7 @@ export function IsleView() {
 
   if (!store || !snap.game || snap.seat < 0) {
     return (
-      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[#A9D8E8]">
+      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[#140B06]">
         <span className="h-10 w-10 animate-spin rounded-full border-4 border-white/40 border-t-white" aria-label="Setting up the island" />
         {problem ? <p className="text-[14px] text-white">{problem}</p> : null}
       </div>

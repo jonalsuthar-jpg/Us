@@ -42,8 +42,9 @@ export interface Cue {
   at: number;
 }
 
-/** When the dice land after a roll (the board's tumble). */
-export const DICE_LAND_S = 1.15;
+import { DICE_LAND_S } from './timing';
+
+export { DICE_LAND_S };
 
 /** The sounds for what happened between two states of the same game, as heard from my seat. */
 export function cuesFor(prev: IsleState | null, next: IsleState, me: number): Cue[] {
@@ -99,7 +100,7 @@ export function cuesFor(prev: IsleState | null, next: IsleState, me: number): Cu
         break;
       case 'longest':
       case 'army':
-        if (e.p != null) cues.push({ name: 'bonus', volume: mine ? 0.8 : 0.5, at: 0.5 });
+        if (e.p != null) cues.push({ name: 'bonus', volume: mine ? 0.8 : 0.5, at: after + 0.9 });
         break;
       case 'win':
         cues.push({ name: 'win', volume: 1, at: 0.4 });

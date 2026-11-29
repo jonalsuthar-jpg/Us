@@ -1,5 +1,6 @@
 /**
- * The island on the table: a sunlit sea with foam on the beach, nineteen
+ * The island on the table: a wooden board frame holding a calm ring of sea
+ * with foam on the beach, set on a candlelit wooden table; nineteen
  * bevelled land tiles with their forests, sheep, wheat, clay, peaks and
  * dunes, wooden number tokens, harbour piers, everyone's towns, cities and
  * roads (dropping in with a bounce when built), the robber, glowing spots
@@ -17,7 +18,9 @@ import type { Quality } from '../../house/scene/materials';
 import { mulberry32 } from '../../rng';
 import { TOPOLOGY, type Board, type Terrain } from '../board';
 import type { Marks, Picked } from '../pick';
+import { freshEvents } from '../notes';
 import type { IsleState } from '../rules';
+import { DICE_LAND_S } from '../timing';
 import { textGeometry } from './glyphs';
 import {
   boatGeometry,
@@ -29,7 +32,6 @@ import {
   dieFacing,
   dieGeometry,
   duneGeometry,
-  farIslandGeometry,
   harbourGeometry,
   merge,
   palmGeometry,
@@ -48,7 +50,10 @@ import {
   wheatGeometry,
 } from './parts';
 
-const SKY = '#A9D8E8';
+/** What shows past the table's edge: the dark of the room. */
+export const ROOM = '#140B06';
+/** The table's top, under the board's frame (the beach's skirt and the sea stop above it). */
+const TABLE_Y = -0.26;
 /** The camera's tilt above the table: the usual three-quarter view, up to straight down from above. */
 const PITCH_LOW = (54 * Math.PI) / 180;
 const PITCH_TOP = (89.5 * Math.PI) / 180;
@@ -141,18 +146,21 @@ export const IsleBoard = memo(function IsleBoard({ state, marks, quality = 'medi
     gl.shadowMap.needsUpdate = true;
   }, [gl, state]);
   const shore = useMemo(() => coastline(), []);
-  const outline = useMemo(() => islandOutline(shore, state.board), [shore, state.board]);
+  const rim = useMemo(() => rimline(shore), [shore]);
+  const outline = useMemo(() => islandOutline(rim, state.board), [rim, state.board]);
   return (
     <>
-      <color attach="background" args={[SKY]} />
-      <fog attach="fog" args={[SKY, 22, 46]} />
+      <color attach="background" args={[ROOM]} />
       <Lights quality={quality} />
-      <Sea shore={shore} />
-      <FarIslands />
+      <Table rim={rim} quality={quality} />
+      <Frame rim={rim} quality={quality} />
+      <Candle quality={quality} />
+      <Sea shore={shore} rim={rim} />
       <Island board={state.board} seed={state.seed} robber={state.robber} quality={quality} glow={glow} pictured={hexArt} shore={shore} />
       {hexArt ? <HexPictures board={state.board} art={hexArt} robber={state.robber} glow={glow} /> : null}
       <Boats board={state.board} quality={quality} />
       <Pieces state={state} quality={quality} />
+      <RoadGlow state={state} />
       <Robber hex={state.robber} quality={quality} moving={state.phase === 'robber'} />
       <MarkSpots marks={marks} hover={hover} />
       <Dice
@@ -220,6 +228,24 @@ function shoreAt(shore: number[], a: number) {
   return shore[i % SHORE_N]! * (1 - t) + shore[(i + 1) % SHORE_N]! * t;
 }
 
+/** How much sea between the beach and the frame (room for the harbours' signs and boats). */
+const RING = 1.15;
+/** The frame's wooden rim, across its top. */
+const RIM_W = 0.62;
+const RIM_TOP = 0.34;
+
+/**
+ * Where the board's frame begins, all round: the coastline pushed out by
+ * the ring of sea and smoothed well, so the frame runs in long easy curves.
+ */
+export function rimline(shore: number[]): number[] {
+  return shore.map((_, j) => {
+    let sum = 0;
+    for (let d = -9; d <= 9; d++) sum += shore[(j + d + SHORE_N) % SHORE_N]!;
+    return sum / 19 + RING;
+  });
+}
+
 /** The beach: a flat top following the shoreline, sloping down into the water all round. */
 function beachGeometry(shore: number[]) {
   const top: number[] = [];
@@ -285,13 +311,13 @@ function Lights({ quality }: { quality: Quality }) {
   }, []);
   return (
     <>
-      {/* Less flat sky light and a stronger warm sun: deeper colour and real shading. */}
-      <hemisphereLight args={['#DDEEFF', '#6F5B3E', 0.8]} />
+      {/* A warm room: soft light from above and a lamp-warm key light; the candle adds its own glow. */}
+      <hemisphereLight args={['#FFE9C8', '#3A2A1A', 0.75]} />
       <directionalLight
         ref={sun}
         position={[-6, 11, 7]}
-        intensity={2.9}
-        color="#FFE2B8"
+        intensity={2.6}
+        color="#FFD9A6"
         castShadow={shadows}
         shadow-mapSize-width={quality === 'high' ? 2048 : 1024}
         shadow-mapSize-height={quality === 'high' ? 2048 : 1024}
@@ -310,31 +336,31 @@ const SEA_VERTEX = /* glsl */ `
 `;
 
 /**
- * The sea, drawn per pixel. Its moving texture is gradient (simplex) noise,
- * which has no grid to show: products of sines along x and z, used before,
- * lay a lattice of square cells over the water. Every fine detail fades out
- * where it gets smaller than about a pixel (fwidth), so far water and the
- * screen's edges never alias into blocks; and the colour is dithered so the
- * soft gradients don't step into bands on an 8-bit screen.
+ * The sea in the frame, drawn per pixel: a calm ring of water between the
+ * beach and the wood, turquoise over the sand and deepening towards the
+ * frame, with slow drifting light on it and a soft line of foam lapping the
+ * beach. Kept quiet on purpose: the board is what to look at.
+ *
+ * Its moving texture is gradient (simplex) noise, which has no grid to
+ * show; fine detail fades out where it gets smaller than about a pixel
+ * (fwidth), and the colour is dithered so soft gradients don't band.
  *
  * No number the GPU sees grows with time. Phone GPUs work out sin() of a
  * large argument coarsely, so a wave written as sin(x * k + time * w) breaks
- * into stepped blocks once time has run a few minutes (worse further from
- * the middle, where x is large): that was the phone's square, flickering
- * sea. Every phase is wrapped to one turn on the CPU (uPhase) and every
- * drift of the noise kept within a small range (uDrift) before it's sent.
+ * into stepped blocks once time has run a few minutes: that was the phone's
+ * square, flickering sea. Every phase is wrapped to one turn on the CPU
+ * (uPhase) and every drift of the noise kept within a small range (uDrift).
  */
 const SEA_FRAGMENT = /* glsl */ `
-  // Wrapped wave phases (radians, 0..2π): rolling waves, the foam's lap, its breath, the outer foam line.
-  uniform vec4 uPhase;
-  // How far each layer of noise has drifted, kept small: patches, two ripple layers, light on the sand.
-  uniform vec4 uDriftA;
-  uniform vec4 uDriftB;
+  // Wrapped phases (radians, 0..2π): the foam's lap and its breath.
+  uniform vec2 uPhase;
+  // How far each layer of noise has drifted, kept small: patches, ripples.
+  uniform vec4 uDrift;
   uniform vec3 uDeep;
   uniform vec3 uShallow;
   uniform vec3 uFoam;
-  uniform vec3 uSky;
   uniform float uShore[${SHORE_N}];
+  uniform float uRim[${SHORE_N}];
   varying vec2 vXZ;
 
   // 2D simplex noise (Ashima Arts / Stefan Gustavson, MIT), -1..1.
@@ -372,43 +398,28 @@ const SEA_FRAGMENT = /* glsl */ `
     vec2 p = vXZ;
     float r = length(p);
     float a = atan(p.y, p.x);
-    // The shoreline here, from the island's outline.
+    // The shoreline and the frame here.
     float f = fract(a / 6.2831853 + 1.0) * ${SHORE_N}.0;
     int i = int(floor(f));
     int j = i + 1 >= ${SHORE_N} ? 0 : i + 1;
     float off = r - mix(uShore[i], uShore[j], fract(f));
+    float toRim = mix(uRim[i], uRim[j], fract(f)) - r;
 
-    // Turquoise over the sand near the beach, deepening further out, in slow drifting patches.
-    float patchy = snoise(p * 0.13 + uDriftA.xy);
-    vec3 c = mix(uShallow, uDeep, smoothstep(0.1, 3.3 + patchy * 0.8, off));
-    c = mix(c, uDeep * 0.8, smoothstep(5.0, 13.0, off) * (0.55 + 0.15 * patchy));
+    // Turquoise over the sand near the beach, deepening out to the frame, in slow drifting patches.
+    float patchy = snoise(p * 0.16 + uDrift.xy);
+    vec3 c = mix(uShallow, uDeep, smoothstep(0.05, 1.2 + patchy * 0.25, off));
 
-    // Ripples catching the light: two layers of noise drifting different ways, the finer one fading with distance.
-    float near = 1.0 - smoothstep(5.0, 16.0, off);
-    float ripple = snoise(p * 0.85 + uDriftA.zw) * 0.6
-                 + snoise(p * 2.2 + uDriftB.xy) * 0.4 * keep(2.2);
-    c += ripple * 0.035 * near * keep(0.85);
+    // A gentle sheen of ripples, the finer detail fading with distance.
+    float ripple = snoise(p * 0.9 + uDrift.zw) * keep(0.9);
+    c += ripple * 0.022;
 
-    // Light dancing on the sand under the shallows: the bright ridges where noise crosses zero.
-    float n = snoise(p * 2.6 + uDriftB.zw) + 0.5 * snoise(p * 4.1 - uDriftB.wz * 0.8);
-    float caustic = pow(1.0 - min(1.0, abs(n)), 7.0) * keep(4.1);
-    c += caustic * 0.09 * (1.0 - smoothstep(0.2, 1.9, off));
+    // Foam where the water meets the sand, slowly breathing in and out.
+    float lap = 0.03 * sin(a * 7.0 + uPhase.x) + 0.025 * sin(uPhase.y);
+    float band = 1.0 - smoothstep(0.0, 0.1, abs(off - 0.1 - lap));
+    c = mix(c, uFoam, band * 0.7);
 
-    // Waves rolling in towards the beach, fading as they come (smoothed below a pixel too). Only near the
-    // beach, so the sine's argument stays small.
-    float nearBeach = 1.0 - smoothstep(0.3, 1.6, off);
-    float rollK = 1.0 - smoothstep(0.3, 0.9, fwidth(off * 9.0));
-    float roll = sin(clamp(off, -1.0, 2.0) * 9.0 + uPhase.x + snoise(vec2(a * 2.0, uDriftA.x)) * 0.8);
-    c = mix(c, uFoam, smoothstep(0.86, 1.0, roll) * nearBeach * 0.35 * rollK);
-
-    // Foam where the water meets the sand, breathing in and out.
-    float lap = 0.05 * sin(a * 9.0 + uPhase.y) + 0.04 * sin(uPhase.z);
-    float band = 1.0 - smoothstep(0.0, 0.12 + 0.04 * sin(uPhase.x + a * 5.0), abs(off - 0.12 - lap));
-    float edge = 1.0 - smoothstep(0.0, 0.045 + fwidth(off), abs(off - 0.34 - lap - 0.05 * sin(uPhase.w + a * 7.0)));
-    c = mix(c, uFoam, clamp(band * 0.85 + edge * 0.4, 0.0, 1.0));
-
-    // Into the haze on the horizon.
-    c = mix(c, uSky, smoothstep(16.0, 36.0, r));
+    // In the frame's shade along its inside edge.
+    c *= 0.62 + 0.38 * smoothstep(0.0, 0.55, toRim);
     gl_FragColor = vec4(c, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -422,46 +433,308 @@ const SEA_FRAGMENT = /* glsl */ `
 const TURN = Math.PI * 2;
 /** A wave's phase at a time, wrapped to one turn. */
 const phase = (t: number, speed: number) => (t * speed) % TURN;
-/**
- * How far a layer of noise has drifted, wrapped into a small range. The
- * slowest layers wrap after hours; the fastest after about half an hour,
- * when its ripples shift once, too small and quick to notice.
- */
+/** How far a layer of noise has drifted, wrapped into a small range (after hours, at these speeds). */
 const drift = (t: number, speed: number) => (t * speed) % 289;
 
-function Sea({ shore }: { shore: number[] }) {
+/** A band all round between two outlines (radii every 5°), flat at a height, facing up. */
+function ringGeometry(inner: number[], outer: number[], y: number) {
+  const v: number[] = [];
+  for (let j = 0; j < SHORE_N; j++) {
+    const k = (j + 1) % SHORE_N;
+    const a0 = (j / SHORE_N) * TURN;
+    const a1 = ((j + 1) / SHORE_N) * TURN;
+    const i0 = [Math.cos(a0) * inner[j]!, y, Math.sin(a0) * inner[j]!];
+    const i1 = [Math.cos(a1) * inner[k]!, y, Math.sin(a1) * inner[k]!];
+    const o0 = [Math.cos(a0) * outer[j]!, y, Math.sin(a0) * outer[j]!];
+    const o1 = [Math.cos(a1) * outer[k]!, y, Math.sin(a1) * outer[k]!];
+    v.push(...i0, ...i1, ...o0, ...i1, ...o1, ...o0);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+  return g;
+}
+
+function Sea({ shore, rim }: { shore: number[]; rim: number[] }) {
   const mat = useMemo(
     () =>
       new THREE.ShaderMaterial({
         vertexShader: SEA_VERTEX,
         fragmentShader: SEA_FRAGMENT,
         uniforms: {
-          uPhase: { value: new THREE.Vector4() },
-          uDriftA: { value: new THREE.Vector4() },
-          uDriftB: { value: new THREE.Vector4() },
+          uPhase: { value: new THREE.Vector2() },
+          uDrift: { value: new THREE.Vector4() },
           uDeep: { value: new THREE.Color(COLORS.sea) },
           uShallow: { value: new THREE.Color(COLORS.shallow) },
           uFoam: { value: new THREE.Color(COLORS.foam) },
-          uSky: { value: new THREE.Color(SKY) },
           uShore: { value: shore },
+          uRim: { value: rim },
         },
       }),
-    [shore],
+    [shore, rim],
   );
   useEffect(() => () => mat.dispose(), [mat]);
+  // From under the beach out to under the frame's inner wall: no more water than shows.
+  const geo = useMemo(() => ringGeometry(shore.map((r) => r - 0.5), rim.map((r) => r + 0.05), 0.02), [shore, rim]);
+  useEffect(() => () => geo.dispose(), [geo]);
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
     const u = mat.uniforms;
-    (u.uPhase!.value as THREE.Vector4).set(phase(t, 1.6), phase(t, 0.7), phase(t, 0.9), phase(t, 1.2));
-    (u.uDriftA!.value as THREE.Vector4).set(drift(t, 0.011), drift(t, -0.008), drift(t, 0.06), drift(t, 0.035));
-    (u.uDriftB!.value as THREE.Vector4).set(drift(t, -0.09), drift(t, 0.07), drift(t, 0.13), drift(t, -0.1));
+    (u.uPhase!.value as THREE.Vector2).set(phase(t, 0.45), phase(t, 0.6));
+    (u.uDrift!.value as THREE.Vector4).set(drift(t, 0.006), drift(t, -0.004), drift(t, 0.03), drift(t, -0.022));
+  });
+  return <mesh material={mat} geometry={geo} />;
+}
+
+// ---- The frame, the table and the candle ------------------------------------------
+
+/**
+ * The board's wooden frame: a rim following the sea's outer edge, an inner
+ * wall down into the water, a rounded top and an outer wall down to the
+ * table. One geometry; the grain is in the vertex colours, no texture.
+ */
+function frameGeometry(rim: number[]) {
+  const N = SHORE_N * 2;
+  // The profile across the frame: [out from the rim's start, height, shade].
+  const profile: [number, number, number][] = [
+    [0, -0.05, 0.62],
+    [0, RIM_TOP - 0.05, 0.72],
+    [0.05, RIM_TOP, 1],
+    [RIM_W - 0.05, RIM_TOP, 1],
+    [RIM_W, RIM_TOP - 0.05, 0.8],
+    [RIM_W + 0.05, TABLE_Y, 0.6],
+  ];
+  const light = new THREE.Color(COLORS.frame);
+  const dark = new THREE.Color(COLORS.frameDark);
+  const c = new THREE.Color();
+  const parts: THREE.BufferGeometry[] = [];
+  for (let k = 0; k + 1 < profile.length; k++) {
+    const pos: number[] = [];
+    const col: number[] = [];
+    const idx: number[] = [];
+    for (let j = 0; j <= N; j++) {
+      const a = (j / N) * TURN;
+      const r = shoreAt(rim, a);
+      // Grain: long streaks of lighter and darker wood running round the frame.
+      const grain = 0.5 + 0.3 * Math.sin(a * 23 + Math.sin(a * 5) * 2) + 0.2 * Math.sin(a * 61 + 1.3);
+      for (const q of [profile[k]!, profile[k + 1]!]) {
+        pos.push(Math.cos(a) * (r + q[0]), q[1], Math.sin(a) * (r + q[0]));
+        c.copy(dark).lerp(light, grain).multiplyScalar(q[2]);
+        col.push(c.r, c.g, c.b);
+      }
+      if (j < N) {
+        const b = j * 2;
+        idx.push(b, b + 2, b + 1, b + 2, b + 3, b + 1);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    parts.push(g.toNonIndexed());
+    g.dispose();
+  }
+  return merge(parts);
+}
+
+function Frame({ rim, quality }: { rim: number[]; quality: Quality }) {
+  const mat = useMaterial(quality, { roughness: 0.55 });
+  const geo = useMemo(() => frameGeometry(rim), [rim]);
+  useEffect(() => () => geo.dispose(), [geo]);
+  return <mesh geometry={geo} material={mat} receiveShadow />;
+}
+
+/** Where the candle stands on the table, and its flame. */
+const CANDLE = new THREE.Vector3(-7.3, TABLE_Y, -3.7);
+const CANDLE_H = 1.15;
+const FLAME = new THREE.Vector3(CANDLE.x, TABLE_Y + CANDLE_H + 0.42, CANDLE.z);
+
+const TABLE_FRAGMENT = /* glsl */ `
+  uniform vec3 uLight;
+  uniform vec3 uDark;
+  uniform vec3 uCandle;
+  uniform float uFlicker;
+  uniform float uRim[${SHORE_N}];
+  varying vec2 vXZ;
+
+  // Smooth value noise from a small hash: its arguments stay small (mod 97), so no phone precision trouble.
+  float hash(vec2 q) { return fract(sin(dot(mod(q, 97.0), vec2(0.1298, 0.7823))) * 4375.85); }
+  float vnoise(vec2 q) {
+    vec2 i = floor(q);
+    vec2 f = fract(q);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+
+  void main() {
+    vec2 p = vXZ;
+    // Planks running across the table, each its own shade, a dark seam between.
+    float plank = floor(p.y / 1.6);
+    float inPlank = fract(p.y / 1.6);
+    float shade = 0.85 + 0.3 * hash(vec2(plank, 3.0));
+    // Grain: long wavy streaks along each plank.
+    float g = vnoise(vec2(p.x * 0.35 + plank * 7.0, p.y * 6.0 + vnoise(p * vec2(0.3, 1.0)) * 3.0));
+    float grain = smoothstep(0.25, 0.75, g);
+    vec3 c = mix(uDark, uLight, grain * 0.6 + 0.2) * shade;
+    float seamW = fwidth(inPlank) * 1.5 + 0.012;
+    c *= 0.55 + 0.45 * smoothstep(0.0, seamW, min(inPlank, 1.0 - inPlank));
+
+    // Light: dim warm room light, the lamp over the board, and a pool round the candle.
+    float r = length(p);
+    float lamp = 0.75 * (1.0 - smoothstep(6.0, 17.0, r));
+    float dc = length(p - uCandle.xz);
+    float candle = uFlicker * 1.2 / (1.0 + dc * dc * 0.1);
+    vec3 light = vec3(0.14, 0.1, 0.07) + lamp * vec3(1.0, 0.88, 0.72) + candle * vec3(1.0, 0.62, 0.3);
+    c *= light;
+
+    // The frame's soft shadow on the wood round its foot.
+    float a = atan(p.y, p.x);
+    float f = fract(a / 6.2831853 + 1.0) * ${SHORE_N}.0;
+    int i = int(floor(f));
+    int j = i + 1 >= ${SHORE_N} ? 0 : i + 1;
+    float past = r - mix(uRim[i], uRim[j], fract(f)) - ${(RIM_W + 0.05).toFixed(2)};
+    c *= 0.45 + 0.55 * smoothstep(-0.05, 0.7, past);
+
+    gl_FragColor = vec4(c, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    float d = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    gl_FragColor.rgb += (d - 0.5) / 255.0;
+  }
+`;
+
+/**
+ * The table under the board: dark wooden planks, lit by the lamp over the
+ * board and by the candle, fading into the dark of the room past the light.
+ * Its own little shader with the light worked in, so it's one cheap draw.
+ */
+function Table({ rim, quality }: { rim: number[]; quality: Quality }) {
+  const mat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: SEA_VERTEX,
+        fragmentShader: TABLE_FRAGMENT,
+        uniforms: {
+          uLight: { value: new THREE.Color(COLORS.table) },
+          uDark: { value: new THREE.Color(COLORS.tableDark) },
+          uCandle: { value: FLAME.clone() },
+          uFlicker: { value: 1 },
+          uRim: { value: rim },
+        },
+      }),
+    [rim],
+  );
+  useEffect(() => () => mat.dispose(), [mat]);
+  useFrame(({ clock }) => {
+    if (quality !== 'low') mat.uniforms.uFlicker!.value = flicker(clock.elapsedTime);
   });
   return (
-    <mesh material={mat} rotation-x={-Math.PI / 2} position-y={0.02}>
-      <planeGeometry args={[90, 90, 1, 1]} />
+    <mesh material={mat} rotation-x={-Math.PI / 2} position-y={TABLE_Y}>
+      <planeGeometry args={[60, 44, 1, 1]} />
     </mesh>
   );
 }
+
+/** A candle flame's brightness at a time: a slow sway with quick small flutters, about 1. */
+function flicker(t: number) {
+  return 0.92 + 0.05 * Math.sin(phase(t, 2.3)) + 0.03 * Math.sin(phase(t, 7.1)) + 0.025 * Math.sin(phase(t, 13.7) + 1);
+}
+
+const FLAME_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const FLAME_FRAGMENT = /* glsl */ `
+  uniform float uGlow;
+  uniform float uFlicker;
+  varying vec2 vUv;
+  void main() {
+    vec2 q = vUv - 0.5;
+    if (uGlow > 0.5) {
+      // The halo: a soft warm round glow.
+      float g = exp(-dot(q, q) * 14.0) * 0.5 * uFlicker;
+      gl_FragColor = vec4(vec3(1.0, 0.6, 0.25) * g, 1.0);
+      return;
+    }
+    // The flame: a teardrop, white-yellow at its heart, orange at the edge.
+    float w = 0.36 * smoothstep(-0.5, -0.3, q.y) * (1.0 - smoothstep(-0.25, 0.5, q.y)) + 0.01;
+    float d = abs(q.x) / w;
+    float body = 1.0 - smoothstep(0.55, 1.0, d);
+    vec3 col = mix(vec3(1.0, 0.5, 0.1), vec3(1.0, 0.96, 0.8), 1.0 - smoothstep(0.0, 0.75, d));
+    gl_FragColor = vec4(col * body * uFlicker, 1.0);
+  }
+`;
+
+/** A candle on a brass dish beside the board, its flame swaying and its light flickering with it. */
+function Candle({ quality }: { quality: Quality }) {
+  const mat = useMaterial(quality, { roughness: 0.5 });
+  const geo = useMemo(
+    () =>
+      merge([
+        piece(new THREE.CylinderGeometry(0.62, 0.7, 0.06, 20), '#B08A3E', { at: [0, 0.03, 0] }),
+        piece(new THREE.CylinderGeometry(0.5, 0.56, 0.08, 20), '#8F6E2E', { at: [0, 0.08, 0] }),
+        piece(new THREE.CylinderGeometry(0.27, 0.29, CANDLE_H, 16), '#F2E6CC', { at: [0, CANDLE_H / 2 + 0.06, 0] }),
+        piece(new THREE.SphereGeometry(0.27, 16, 6, 0, TURN, 0, Math.PI / 2), '#EFE0C0', { at: [0, CANDLE_H + 0.06, 0], scale: [1, 0.2, 1] }),
+        piece(new THREE.CylinderGeometry(0.012, 0.012, 0.1, 5), '#2A1E14', { at: [0, CANDLE_H + 0.12, 0] }),
+      ]),
+    [],
+  );
+  useEffect(() => () => geo.dispose(), [geo]);
+  const flameMats = useMemo(
+    () =>
+      [0, 1].map(
+        (glow) =>
+          new THREE.ShaderMaterial({
+            vertexShader: FLAME_VERTEX,
+            fragmentShader: FLAME_FRAGMENT,
+            uniforms: { uGlow: { value: glow }, uFlicker: { value: 1 } },
+            transparent: true,
+            depthWrite: false,
+            // The halo glows over the candle's own top rather than being cut by it.
+            depthTest: glow === 0,
+            blending: THREE.AdditiveBlending,
+          }),
+      ),
+    [],
+  );
+  useEffect(() => () => flameMats.forEach((m) => m.dispose()), [flameMats]);
+  const flame = useRef<THREE.Group>(null);
+  const light = useRef<THREE.PointLight>(null);
+  useFrame(({ clock, camera }) => {
+    const t = clock.elapsedTime;
+    const f = flicker(t);
+    for (const m of flameMats) m.uniforms.uFlicker!.value = f;
+    const g = flame.current;
+    if (g) {
+      // Always facing us, swaying a little.
+      g.quaternion.copy(camera.quaternion);
+      g.children[0]!.scale.set(1, 0.92 + (f - 0.92) * 2.2, 1);
+      g.children[0]!.rotation.z = 0.06 * Math.sin(phase(t, 1.7));
+    }
+    if (light.current) light.current.intensity = CANDLE_LIGHT * f;
+  });
+  return (
+    <group>
+      <mesh geometry={geo} material={mat} position={CANDLE} />
+      <group ref={flame} position={FLAME}>
+        <mesh material={flameMats[0]} renderOrder={2}>
+          <planeGeometry args={[0.36, 0.78]} />
+        </mesh>
+        <mesh material={flameMats[1]} renderOrder={1}>
+          <planeGeometry args={[2.6, 2.6]} />
+        </mesh>
+      </group>
+      {quality !== 'low' ? <pointLight ref={light} position={[FLAME.x + 0.6, FLAME.y + 1.4, FLAME.z + 0.6]} color="#FFB066" intensity={CANDLE_LIGHT} distance={22} decay={2} /> : null}
+    </group>
+  );
+}
+
+/** The candle's light (candela; it falls off with the square of the distance). */
+const CANDLE_LIGHT = 28;
 
 // ---- The island ----------------------------------------------------------------
 
@@ -899,28 +1172,6 @@ function LandPictures({ source, hexes }: { source: string | number; hexes: numbe
 
 // ---- Out at sea -------------------------------------------------------------------
 
-/** Islands on the horizon, half lost in the haze. */
-function FarIslands() {
-  const geo = useMemo(() => farIslandGeometry(), []);
-  useEffect(() => () => geo.dispose(), [geo]);
-  const mat = useMemo(() => new THREE.MeshLambertMaterial({ vertexColors: true }), []);
-  useEffect(() => () => mat.dispose(), [mat]);
-  return (
-    <group>
-      {(
-        [
-          [-15, -11, 1.6, 0.4],
-          [17, -9, 1.2, 2.1],
-          [-18, 6, 1.3, 1.2],
-          [14, 13, 1.8, 4],
-        ] as const
-      ).map(([x, z, s, turn], i) => (
-        <mesh key={i} geometry={geo} material={mat} position={[x, -0.05, z]} scale={[s, s * 0.8, s]} rotation-y={turn} />
-      ))}
-    </group>
-  );
-}
-
 /** Boats moored off a few harbours, bobbing on the swell. */
 function Boats({ board, quality }: { board: Board; quality: Quality }) {
   const mat = useMaterial(quality, { roughness: 0.7 });
@@ -1062,6 +1313,53 @@ function Pieces({ state, quality }: { state: IsleState; quality: Quality }) {
             </group>
           </Drop>
         );
+      })}
+    </group>
+  );
+}
+
+const glowShape = new THREE.BoxGeometry(0.86, 0.14, 0.24);
+
+/**
+ * The longest road changing hands: a wave of golden light running along the
+ * new holder's run, road by road, as the award card shows on screen.
+ */
+function RoadGlow({ state }: { state: IsleState }) {
+  const prev = useRef(state);
+  const [run, setRun] = useState<{ id: number; edges: number[]; delay: number } | null>(null);
+  useEffect(() => {
+    const before = prev.current;
+    prev.current = state;
+    const events = freshEvents(before, state);
+    const e = [...events].reverse().find((x) => x.k === 'longest' && x.p != null && x.edges?.length);
+    if (e && e.k === 'longest') setRun({ id: state.n, edges: e.edges!, delay: (events.some((x) => x.k === 'roll') ? DICE_LAND_S : 0) + 0.7 });
+  }, [state]);
+  return run ? <RoadGlowRun key={run.id} edges={run.edges} delay={run.delay} onDone={() => setRun(null)} /> : null;
+}
+
+function RoadGlowRun({ edges, delay, onDone }: { edges: number[]; delay: number; onDone: () => void }) {
+  const mats = useMemo(
+    () => edges.map(() => new THREE.MeshBasicMaterial({ color: '#FFD86A', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })),
+    [edges],
+  );
+  useEffect(() => () => mats.forEach((m) => m.dispose()), [mats]);
+  const start = useRef<number | null>(null);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useFrame(({ clock }) => {
+    if (start.current == null) start.current = clock.elapsedTime;
+    const t = clock.elapsedTime - start.current - delay;
+    mats.forEach((m, i) => {
+      const k = t - i * 0.09;
+      m.opacity = k <= 0 ? 0 : k < 0.2 ? (k / 0.2) * 0.9 : Math.max(0, 0.9 - ((k - 0.2) / 1.4) * 0.9);
+    });
+    if (t > edges.length * 0.09 + 1.7) done.current();
+  });
+  return (
+    <group>
+      {edges.map((e, i) => {
+        const edge = TOPOLOGY.edges[e]!;
+        return <mesh key={e} geometry={glowShape} material={mats[i]} position={[edge.x, TILE_TOP + 0.09, edge.y]} rotation-y={-edge.angle} renderOrder={3} />;
       })}
     </group>
   );
@@ -1261,7 +1559,8 @@ function MarkSpots({ marks, hover }: { marks?: Marks; hover?: Picked | null }) {
 
 // ---- Dice ----------------------------------------------------------------------
 
-const TRAY = new THREE.Vector3(6.1, 0, 0.9);
+/** The dice tray, on the table just past the frame's right side. */
+const TRAY = new THREE.Vector3(8.1, TABLE_Y, 0.9);
 const DIE = 0.3;
 const dieShape = dieGeometry(DIE);
 
@@ -1293,7 +1592,7 @@ function Dice({ state, quality, visible, onLanded }: { state: IsleState; quality
   const rest = (i: number, spin: number) => {
     const r = mulberry32(spin * 7 + i);
     return {
-      pos: new THREE.Vector3(TRAY.x + (i ? 0.26 : -0.26) + (r() - 0.5) * 0.18, 0.14 + DIE / 2, TRAY.z + (r() - 0.5) * 0.3),
+      pos: new THREE.Vector3(TRAY.x + (i ? 0.26 : -0.26) + (r() - 0.5) * 0.18, TRAY.y + 0.14 + DIE / 2, TRAY.z + (r() - 0.5) * 0.3),
       yaw: r() * Math.PI * 2,
     };
   };
@@ -1341,7 +1640,7 @@ function Dice({ state, quality, visible, onLanded }: { state: IsleState; quality
 
   return (
     <group visible={visible}>
-      <mesh geometry={tray} material={mat} position={[TRAY.x, 0, TRAY.z]} castShadow receiveShadow />
+      <mesh geometry={tray} material={mat} position={[TRAY.x, TRAY.y, TRAY.z]} castShadow receiveShadow />
       {dice.map((ref, i) => (
         <mesh key={i} ref={ref} geometry={dieShape} material={mat} castShadow />
       ))}
@@ -1355,10 +1654,11 @@ function Dice({ state, quality, visible, onLanded }: { state: IsleState; quality
  * The points that must stay in view: the coastline all round (the beach's
  * foot) and every harbour's sign, as x, y (up), z.
  */
-function islandOutline(shore: number[], board: Board): THREE.Vector3[] {
-  const pts = shore.map((r, j) => {
-    const a = (j / shore.length) * Math.PI * 2;
-    return new THREE.Vector3(Math.cos(a) * (r + 0.3), 0, Math.sin(a) * (r + 0.3));
+function islandOutline(rim: number[], board: Board): THREE.Vector3[] {
+  // The frame's outer edge, all round.
+  const pts = rim.map((r, j) => {
+    const a = (j / rim.length) * Math.PI * 2;
+    return new THREE.Vector3(Math.cos(a) * (r + RIM_W), RIM_TOP, Math.sin(a) * (r + RIM_W));
   });
   for (const port of board.ports) {
     const e = TOPOLOGY.edges[port.edge]!;

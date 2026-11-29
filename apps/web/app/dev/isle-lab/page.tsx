@@ -16,6 +16,7 @@ import { Canvas, useFrame } from '@react-three/fiber';
 import { QUALITIES, type Quality } from '@us/shared/house';
 import {
   apply,
+  botDelay,
   hardMove,
   hexArtAt,
   IsleBoard,
@@ -94,7 +95,7 @@ function LabTable() {
     const t = setTimeout(() => {
       const next = apply(state, seat, hardMove(state, seat));
       if (typeof next !== 'string') setState(next);
-    }, 900);
+    }, botDelay(state));
     return () => clearTimeout(t);
   }, [state, me]);
   if (!state) return null;
@@ -184,7 +185,7 @@ function BoardLab() {
   const s = state;
   return (
     <div
-      style={{ position: 'fixed', inset: 0, background: '#A9D8E8', touchAction: 'none' }}
+      style={{ position: 'fixed', inset: 0, background: '#140B06', touchAction: 'none' }}
       onWheel={(e) => api.current?.zoomBy(e.deltaY > 0 ? 1.1 : 0.9)}
       onPointerDown={(e) => {
         drag.current = { x: e.clientX, y: e.clientY };

@@ -78,6 +78,8 @@ export function notesFor(prev: IsleState, s: IsleState, me: number): IsleNote[] 
         break;
       case 'longest':
       case 'army': {
+        // A new holder gets the award card across the table; only losing it to nobody is a note.
+        if (e.p != null) break;
         const text = describe(s, me, e);
         if (text) add(text, e.p === me ? 'good' : 'info', e.p ?? undefined);
         break;

@@ -8,13 +8,15 @@
  * a new turn starts; and short notes (a trade done, an offer rejected or
  * countered, a card stolen) in the corner.
  */
-import { freshEvents, notesFor, RESOURCES, TOPOLOGY, type Hand, type IsleNote, type IsleState, type Res } from '@us/shared/isle';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { awardsFor, AWARD_MS, BANNER_MS, flightsFor, notesFor, type Award, type IsleNote, type IsleState, type Place } from '@us/shared/isle';
+import { Route, Shield } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { devArt, resArt, WOOD } from './kit';
 
 type Point = { x: number; y: number };
 type Flight = { id: string; img: string | null; from: Point; to: Point; delay: number; big?: boolean };
+type Shown = Award & { at: Point; to: Point | null; color: string; name: string };
 
 /** The middle of a marked element (data-anchor) inside the table, in the table's pixels. */
 function anchor(root: HTMLElement, name: string): Point | null {
@@ -25,110 +27,119 @@ function anchor(root: HTMLElement, name: string): Point | null {
   return { x: r.left - o.left + r.width / 2, y: r.top - o.top + r.height / 2 };
 }
 
-const ROLL_LANDS = 1200;
-const MAX_CARDS = 5;
+const MAX_LIVE = 14;
 
-export function FlyCards({ state, me, toScreen }: { state: IsleState; me: number; toScreen: (x: number, y: number) => Point | null }) {
+export function FlyCards({ state, me, toScreen, seats }: { state: IsleState; me: number; toScreen: (x: number, y: number) => Point | null; seats: { name: string; color: string }[] }) {
   const root = useRef<HTMLDivElement>(null);
   const prev = useRef<IsleState | null>(state);
   const [flights, setFlights] = useState<Flight[]>([]);
+  const [awards, setAwards] = useState<Shown[]>([]);
 
   useEffect(() => {
     const before = prev.current;
     prev.current = state;
     const el = root.current?.parentElement;
-    if (!el || !before) return;
-    const events = freshEvents(before, state);
-    if (!events.length) return;
-    const add: Flight[] = [];
-    let n = 0;
-    const seatAt = (p: number) => anchor(el, `seat-${p}`);
-    const handAt = (p: number, r: Res) => (p === me ? anchor(el, `hand-${r}`) : seatAt(p));
-    const bank = () => anchor(el, 'bank');
-    const fly = (img: string | null, from: Point | null, to: Point | null, delay: number, big?: boolean) => {
-      if (from && to) add.push({ id: `${state.n}-${n++}`, img, from, to, delay, big });
-    };
-    const rolled = events.find((e) => e.k === 'roll');
-    events.forEach((e, i) => {
-      const before1 = i > 0 ? events[i - 1] : before.log[before.log.length - 1];
-      switch (e.k) {
-        case 'gain': {
-          let k = 0;
-          for (const r of RESOURCES) {
-            for (let j = 0; j < Math.min(MAX_CARDS, e.cards[r] ?? 0); j++) {
-              let from: Point | null;
-              let delay = k * 90;
-              if (rolled && rolled.k === 'roll') {
-                // From a land with that number that pays this seat.
-                const total = rolled.d[0] + rolled.d[1];
-                const h = TOPOLOGY.hexes.findIndex(
-                  (hex, hi) => state.board.numbers[hi] === total && hi !== state.robber && state.board.terrain[hi] === r && hex.verts.some((v) => state.towns[v]?.p === e.p),
-                );
-                from = h >= 0 ? toScreen(TOPOLOGY.hexes[h]!.x, TOPOLOGY.hexes[h]!.y) : null;
-                delay += ROLL_LANDS;
-              } else if (before1?.k === 'settle') {
-                const v = TOPOLOGY.verts[before1.v]!;
-                from = toScreen(v.x, v.y);
-              } else from = bank();
-              fly(resArt(r), from, handAt(e.p, r), delay);
-              k++;
-            }
-          }
-          break;
-        }
-        case 'bank':
-          for (let j = 0; j < Math.min(MAX_CARDS, e.n); j++) fly(resArt(e.give), handAt(e.p, e.give), bank(), j * 70);
-          fly(resArt(e.get), bank(), handAt(e.p, e.get), 450);
-          break;
-        case 'trade': {
-          const o = before.offer;
-          if (!o) break;
-          const c = o.replies[e.with] === true ? null : o.counters?.[e.with];
-          const give: Partial<Hand> = c ? c.want : o.give;
-          const get: Partial<Hand> = c ? c.give : o.want;
-          let k = 0;
-          for (const r of RESOURCES) for (let j = 0; j < Math.min(MAX_CARDS, give[r] ?? 0); j++) fly(resArt(r), handAt(e.p, r), handAt(e.with, r), k++ * 80);
-          k = 0;
-          for (const r of RESOURCES) for (let j = 0; j < Math.min(MAX_CARDS, get[r] ?? 0); j++) fly(resArt(r), handAt(e.with, r), handAt(e.p, r), 250 + k++ * 80);
-          break;
-        }
-        case 'monopoly':
-          before.players.forEach((pl, q) => {
-            if (q === e.p) return;
-            for (let j = 0; j < Math.min(MAX_CARDS, pl.hand[e.r]); j++) fly(resArt(e.r), seatAt(q), handAt(e.p, e.r), 300 + q * 120 + j * 80);
-          });
-          break;
-        case 'steal': {
-          // I know what was taken only when it was from me or by me.
-          const mine = e.p === me ? state.players[me]! : e.from === me ? before.players[me]! : null;
-          const other = e.p === me ? before.players[me]! : e.from === me ? state.players[me]! : null;
-          const r = mine && other ? RESOURCES.find((x) => mine.hand[x] !== other.hand[x]) : undefined;
-          fly(r ? resArt(r) : null, r ? handAt(e.from, r) : seatAt(e.from), r ? handAt(e.p, r) : seatAt(e.p), 600);
-          break;
-        }
-        case 'discard':
-          for (let j = 0; j < Math.min(MAX_CARDS, e.n); j++) fly(null, seatAt(e.p), bank(), j * 70);
-          break;
-        case 'buy':
-          fly(null, anchor(el, 'deck'), e.p === me ? anchor(el, 'dev-hand') : seatAt(e.p), 0);
-          break;
-        case 'play': {
-          if (e.card === 'vp') break;
-          const o = el.getBoundingClientRect();
-          fly(devArt(e.card), e.p === me ? anchor(el, 'dev-hand') : seatAt(e.p), { x: o.width / 2, y: o.height * 0.42 }, 0, true);
-          break;
-        }
+    if (!el || !before || before.seed !== state.seed) return;
+    const o = el.getBoundingClientRect();
+    const at = (p: Place): Point | null => {
+      switch (p.at) {
+        case 'board':
+          return toScreen(p.x, p.y);
+        case 'middle':
+          return { x: o.width / 2, y: o.height * 0.42 };
+        case 'hand':
+          return anchor(el, `hand-${p.r}`);
+        case 'seat':
+          return anchor(el, `seat-${p.p}`);
+        default:
+          return anchor(el, p.at);
       }
-    });
-    if (add.length) setFlights((f) => [...f, ...add]);
-  }, [state, me, toScreen]);
+    };
+    const add: Flight[] = [];
+    for (const f of flightsFor(before, state, me).slice(0, MAX_LIVE)) {
+      const from = at(f.from);
+      const to = at(f.to);
+      if (!from || !to) continue;
+      add.push({ id: f.id, img: !f.card ? null : 'res' in f.card ? resArt(f.card.res) : devArt(f.card.dev), from, to, delay: f.delay, big: f.big });
+    }
+    if (add.length) setFlights((fs) => [...fs, ...add]);
+    const won = awardsFor(before, state).filter((a) => a.p != null);
+    if (won.length) {
+      setAwards((as) => [
+        ...as,
+        ...won.map((a, i) => ({ ...a, delay: a.delay + i * AWARD_MS, at: { x: o.width / 2, y: o.height * 0.42 }, to: anchor(el, `seat-${a.p}`), color: seats[a.p!]?.color ?? '#7A4C2A', name: seats[a.p!]?.name ?? '' })),
+      ]);
+    }
+  }, [state, me, toScreen, seats]);
   const landed = useCallback((id: string) => setFlights((f) => f.filter((x) => x.id !== id)), []);
+  const awarded = useCallback((id: string) => setAwards((a) => a.filter((x) => x.id !== id)), []);
 
   return (
     <div ref={root} data-fly-layer className="pointer-events-none absolute inset-0 z-[25]">
       {flights.map((f) => (
         <FlyingCard key={f.id} f={f} onDone={landed} />
       ))}
+      {awards.map((a) => (
+        <AwardCard key={a.id} a={a} onDone={awarded} />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Longest road or largest army: the award card zooms up in the middle with a
+ * glint across it, holds, then flies off small into its new holder's seat.
+ */
+function AwardCard({ a, onDone }: { a: Shown; onDone: (id: string) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const glint = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const dx = (a.to?.x ?? a.at.x) - a.at.x;
+    const dy = (a.to?.y ?? a.at.y - 200) - a.at.y;
+    const anim = el.animate(
+      [
+        { transform: 'translate(-50%,-50%) scale(0.3) rotate(-10deg)', opacity: 0 },
+        { transform: 'translate(-50%,-50%) scale(1.12) rotate(2deg)', opacity: 1, offset: 0.12 },
+        { transform: 'translate(-50%,-50%) scale(1) rotate(0deg)', opacity: 1, offset: 0.2 },
+        { transform: 'translate(-50%,-50%) scale(1) rotate(0deg)', opacity: 1, offset: 0.7 },
+        { transform: `translate(calc(-50% + ${dx * 0.5}px), calc(-50% + ${dy * 0.5 - 40}px)) scale(0.6) rotate(5deg)`, opacity: 1, offset: 0.85 },
+        { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.2) rotate(8deg)`, opacity: 0 },
+      ],
+      { duration: AWARD_MS, delay: a.delay, easing: 'ease-in-out', fill: 'both' },
+    );
+    const shine = glint.current?.animate(
+      [
+        { transform: 'translateX(-180px) rotate(20deg)', opacity: 0 },
+        { transform: 'translateX(-180px) rotate(20deg)', opacity: 0.6, offset: 0.01 },
+        { transform: 'translateX(220px) rotate(20deg)', opacity: 0.6 },
+      ],
+      { duration: 700, delay: a.delay + AWARD_MS * 0.18, easing: 'ease-in-out', fill: 'both' },
+    );
+    anim.onfinish = () => onDone(a.id);
+    return () => {
+      anim.cancel();
+      shine?.cancel();
+    };
+  }, [a, onDone]);
+  const Icon = a.what === 'longest' ? Route : Shield;
+  return (
+    <div ref={ref} className="absolute" style={{ left: a.at.x, top: a.at.y, width: 170, height: 245, opacity: 0 }}>
+      <div className="absolute -inset-16 rounded-full bg-[radial-gradient(circle,rgba(255,214,110,0.45),transparent_65%)]" />
+      <div className="relative h-full w-full overflow-hidden rounded-[16px] border-[3px] border-[#FFF1C4] bg-gradient-to-b from-[#F8D978] to-[#B07A1C] p-2 shadow-[0_24px_50px_-12px_rgba(0,0,0,0.8)]">
+        <div className="flex h-full flex-col items-center justify-between rounded-[11px] border border-[#FFF1C4]/60 bg-[#3A2312] py-4">
+          <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#F4D27A]">+2 points</div>
+          <div className="flex h-20 w-20 items-center justify-center rounded-full border-2 border-[#F4D27A]" style={{ background: a.color }}>
+            <Icon size={42} color="#FFF8E4" />
+          </div>
+          <div className="text-center">
+            <div className="font-serif text-[21px] italic text-[#FBEFD5]">{a.what === 'longest' ? 'Longest Road' : 'Largest Army'}</div>
+            <div className="text-[13px] font-bold text-[#F4D27A]">{a.name}</div>
+          </div>
+        </div>
+        <div ref={glint} className="absolute -bottom-10 -top-10 left-1/2 w-8 bg-white/80 opacity-0" />
+      </div>
     </div>
   );
 }
@@ -197,14 +208,14 @@ export function Notifications({ state, me, colors, right, top }: { state: IsleSt
 
   useEffect(() => {
     if (!banner) return;
-    const t = setTimeout(() => setBanner(null), 1900);
+    const t = setTimeout(() => setBanner(null), BANNER_MS);
     return () => clearTimeout(t);
   }, [banner]);
 
   return (
     <>
       {banner ? (
-        <div key={banner.id} className="pointer-events-none absolute left-1/2 z-[22] animate-[isle-banner_1.9s_ease-out_forwards]" style={{ top: top + 8 }}>
+        <div key={banner.id} className="pointer-events-none absolute left-1/2 z-[22] animate-[isle-banner_1.4s_ease-out_forwards]" style={{ top: top + 8 }}>
           <div className={cn('flex items-center gap-3 rounded-[14px] px-7 py-3 font-serif text-[26px] font-bold tracking-wide', banner.mine ? 'border-2 border-[#FFF3CF] bg-gradient-to-b from-[#FCE6A2] to-[#E3B24A] text-[#3B2A1E] shadow-[0_14px_30px_-8px_rgba(232,184,74,0.9)]' : cn(WOOD, 'text-[#FBEFD5]'))}>
             <span className="h-4 w-4 rounded-full border-2 border-white/80" style={{ background: banner.color }} />
             {banner.text}
@@ -228,5 +239,46 @@ export function Notifications({ state, me, colors, right, top }: { state: IsleSt
         ))}
       </div>
     </>
+  );
+}
+
+/** A burst of paper confetti over the table, for the end of the game. */
+export function Confetti({ pieces = 60 }: { pieces?: number }) {
+  const bits = useMemo(
+    () =>
+      Array.from({ length: pieces }, (_, i) => ({
+        left: Math.random() * 100,
+        dx: (Math.random() - 0.5) * 300,
+        spin: (Math.random() - 0.5) * 900,
+        delay: Math.random() * 400,
+        dur: 2000 + Math.random() * 1200,
+        size: 7 + Math.random() * 8,
+        round: Math.random() > 0.6,
+        color: ['#E46B8A', '#3FA6A0', '#F3B33D', '#8E6BB8', '#7FB069', '#F6CF62'][i % 6],
+      })),
+    [pieces],
+  );
+  return (
+    <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
+      {bits.map((b, i) => (
+        <span
+          key={i}
+          className="absolute top-0 animate-[isle-confetti_var(--dur)_cubic-bezier(.2,.6,.4,1)_both]"
+          style={
+            {
+              left: `${b.left}%`,
+              width: b.size,
+              height: b.round ? b.size : b.size * 0.45,
+              borderRadius: b.round ? 99 : 2,
+              background: b.color,
+              animationDelay: `${b.delay}ms`,
+              '--dur': `${b.dur}ms`,
+              '--dx': `${b.dx}px`,
+              '--spin': `${b.spin}deg`,
+            } as React.CSSProperties
+          }
+        />
+      ))}
+    </div>
   );
 }

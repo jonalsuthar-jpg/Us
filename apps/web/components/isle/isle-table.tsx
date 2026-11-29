@@ -33,6 +33,7 @@ import {
   settleMode,
   tableView,
   tapBoard,
+  TOPOLOGY,
   type Dev,
   type Hand,
   type Inset,
@@ -111,6 +112,16 @@ export function IsleTable({
   const [picked, setPicked] = useState<Partial<Record<Res, boolean>>>({});
   const api = useRef<IsleBoardApi | null>(null);
   const colors = useMemo(() => view.seats.map((s) => s.color), [view.seats]);
+  const seatNames = useMemo(() => view.seats.map((s) => ({ name: s.name, color: s.color })), [view.seats]);
+  // The game won: the camera glides to the winner's best piece while the confetti falls.
+  const over = view.over;
+  useEffect(() => {
+    if (!over || state.winner == null) return;
+    const towns = state.towns.flatMap((t, v) => (t?.p === state.winner ? [{ v, city: t.city }] : []));
+    const best = towns.find((t) => t.city) ?? towns[0];
+    if (best) api.current?.focus(TOPOLOGY.verts[best.v]!.x, TOPOLOGY.verts[best.v]!.y);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [over]);
   // ?perf=1: a small panel with the frame rate, draw calls and what's on the GPU.
   const [perf] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('perf'));
   const [stats, setStats] = useState<IsleStats | null>(null);
@@ -246,7 +257,7 @@ export function IsleTable({
   const start: Partial<Hand> = Object.fromEntries(Object.entries(picked).flatMap(([r, on]) => (on ? [[r, 1]] : [])));
 
   return (
-    <div className="fixed inset-0 z-50 select-none overflow-hidden bg-[#2E8FAE] font-sans">
+    <div className="fixed inset-0 z-50 select-none overflow-hidden bg-[#140B06] font-sans">
       <IsleKeyframes />
       <BoardSurface api={api} onTap={tap} onPoint={point} hovering={!!hover}>
         {/*
@@ -399,7 +410,7 @@ export function IsleTable({
       ) : null}
       {view.over ? <Results state={state} view={view} onNewGame={onNewGame} onExit={onExit} /> : null}
 
-      <FlyCards state={state} me={me} toScreen={toScreen} />
+      <FlyCards state={state} me={me} toScreen={toScreen} seats={seatNames} />
       {perf && stats ? <PerfPanel s={stats} /> : null}
       <Notifications state={state} me={me} colors={colors} right={sideR + GAP} top={topH + GAP} />
 

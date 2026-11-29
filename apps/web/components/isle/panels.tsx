@@ -7,8 +7,9 @@
  */
 import { logLines, RES_INFO, type Hand, type IsleState, type TableView } from '@us/shared/isle';
 import { Crown, Layers, Plus, Trophy, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { cn } from '@/lib/cn';
+import { Confetti } from './effects';
 import { Avatar, GoldButton, handCount, Panel, PlainButton, ResCard, WOOD } from './kit';
 import { HAND_ORDER } from './table-parts';
 
@@ -88,6 +89,13 @@ export function Results({ state, view, onNewGame, onExit }: { state: IsleState; 
   const won = view.winner === view.me;
   const rolls = state.rolls.slice(2);
   const most = Math.max(1, ...rolls);
+  // Confetti and the camera on the winner first; the standings a moment later.
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setShown(true), 1600);
+    return () => clearTimeout(t);
+  }, []);
+  if (!shown) return <Confetti pieces={won ? 80 : 45} />;
   return (
     <Panel
       title={
@@ -107,7 +115,11 @@ export function Results({ state, view, onNewGame, onExit }: { state: IsleState; 
           {order.map((s, i) => {
             const vp = [...state.players[s.seat]!.dev, ...state.players[s.seat]!.fresh].filter((d) => d === 'vp').length;
             return (
-              <div key={s.seat} className={cn('flex items-center gap-3 rounded-[12px] p-2.5', i === 0 ? 'bg-[#F6CF62]/50' : 'bg-white/50')}>
+              <div
+                key={s.seat}
+                className={cn('flex animate-[isle-rise-in_0.45s_ease-out_both] items-center gap-3 rounded-[12px] p-2.5', i === 0 ? 'bg-[#F6CF62]/50' : 'bg-white/50')}
+                style={{ animationDelay: `${250 + (order.length - 1 - i) * 220}ms` }}
+              >
                 <span className="w-5 text-center font-serif text-[18px] font-bold">{i + 1}</span>
                 <Avatar s={s} size={28} />
                 <span className="flex-1 font-serif text-[15px] font-bold">{s.name}</span>

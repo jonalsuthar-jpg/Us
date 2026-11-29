@@ -10,3 +10,5 @@ export { PLAYER_COLORS } from './scene/parts';
 export * from './ui';
 export * from './notes';
 export * from './sound';
+export * from './flights';
+export { AWARD_MS, BANNER_MS, FLIGHT_GAP_MS, FLIGHT_MS } from './timing';

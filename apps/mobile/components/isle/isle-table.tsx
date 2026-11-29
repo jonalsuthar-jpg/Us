@@ -3,6 +3,7 @@ import type { Quality } from '@us/shared/house';
 import {
   DEV_INFO,
   IDLE,
+  BANNER_MS,
   cuesFor,
   notesFor,
   IsleBoard,
@@ -12,9 +13,11 @@ import {
   RES_INFO,
   RESOURCES,
   settleMode,
+  TOPOLOGY,
   tableView,
   tapBoard,
   type Dev,
+  type Flight,
   type Hand,
   type IsleAction,
   type IsleBoardApi,
@@ -57,14 +60,16 @@ import {
   X,
 } from 'lucide-react-native';
 import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Image, PixelRatio, Pressable, ScrollView, View } from 'react-native';
+import { Image, PixelRatio, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { FadeIn, FadeInDown, FadeOut, ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown, FadeOut, SlideInDown, SlideOutDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { HEX_ART, useIsleArt } from '@/lib/isle-art';
+import { Confetti } from '../games/confetti';
 import { GradientView } from '../plan/art';
 import { Text } from '../ui/text';
+import { FlyStage, useAnchor, useBump, usePending } from './fly-cards';
 
 /**
  * Isle's table on a phone, sideways: the board, the four seats down the
@@ -239,12 +244,32 @@ export function IsleTable({
     return Gesture.Race(tap, Gesture.Simultaneous(pan, pinch, tilt));
   }, [size, view.marks, state, me, live, move]);
 
+  // A spot on the board, in this screen's pixels (the canvas fills it), for cards flying off the lands.
+  const toScreen = useCallback(
+    (x: number, y: number) => {
+      const n = api.current?.toScreen(x, y);
+      if (!n || !size.w) return null;
+      return { x: ((n.x + 1) / 2) * size.w, y: ((1 - n.y) / 2) * size.h };
+    },
+    [size],
+  );
+  const seatNames = useMemo(() => view.seats.map((x) => ({ name: x.name, color: x.color })), [view.seats]);
+  // The game won: the camera glides to the winner's best piece while the confetti falls.
+  const over = view.over;
+  useEffect(() => {
+    if (!over || state.winner == null) return;
+    const towns = state.towns.flatMap((t, v) => (t?.p === state.winner ? [{ v, city: t.city }] : []));
+    const best = towns.find((t) => t.city) ?? towns[0];
+    if (best) api.current?.focus(TOPOLOGY.verts[best.v]!.x, TOPOLOGY.verts[best.v]!.y);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [over]);
+
   const scale = Math.min(1, DPR[quality] / PixelRatio.get());
   const pad = { l: Math.max(insets.left, 12), r: Math.max(insets.right, 12), t: Math.max(insets.top, 8), b: Math.max(insets.bottom, 8) };
 
   return (
     <CardArt.Provider value={art?.cards ?? NO_ART}>
-      <View className="flex-1 bg-[#A9D8E8]" onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+      <View className="flex-1 bg-[#140B06]" onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
         {size.w > 0 && !broken ? (
           <GestureDetector gesture={gestures}>
             <View className="flex-1 overflow-hidden" collapsable={false}>
@@ -276,153 +301,154 @@ export function IsleTable({
         ) : null}
         {broken ? <Problem error={broken} onExit={onExit} /> : null}
 
-        {/* Top: leave, log, what's happening. */}
-        <View pointerEvents="box-none" style={{ position: 'absolute', top: pad.t, left: pad.l, right: pad.r }} className="flex-row items-start justify-between">
-          <View className="flex-row gap-2">
-            {onExit ? (
-              <RoundButton label="Leave the table" onPress={onExit}>
-                <ChevronLeft size={20} color={CREAM} />
+        <FlyStage state={state} me={me} toScreen={toScreen} seats={seatNames} renderCard={flyingFace}>
+          {/* Top: leave, log, what's happening. */}
+          <View pointerEvents="box-none" style={{ position: 'absolute', top: pad.t, left: pad.l, right: pad.r }} className="flex-row items-start justify-between">
+            <View className="flex-row gap-2">
+              {onExit ? (
+                <RoundButton label="Leave the table" onPress={onExit}>
+                  <ChevronLeft size={20} color={CREAM} />
+                </RoundButton>
+              ) : null}
+              <RoundButton label="Game log" onPress={() => setShowLog((v) => !v)} onLongPress={() => (tick(), setPerf((v) => !v), setStats(null))} active={showLog}>
+                <ScrollText size={18} color={CREAM} />
               </RoundButton>
-            ) : null}
-            <RoundButton label="Game log" onPress={() => setShowLog((v) => !v)} onLongPress={() => (tick(), setPerf((v) => !v), setStats(null))} active={showLog}>
-              <ScrollText size={18} color={CREAM} />
-            </RoundButton>
-            <RoundButton label={top ? 'Tilted view' : 'Top view'} onPress={() => setTop(api.current?.toggleTop() === 'top')} active={top}>
-              {top ? <Rotate3d size={18} color={CREAM} /> : <MapIcon size={18} color={CREAM} />}
-            </RoundButton>
-            {onToggleSound ? (
-              <RoundButton label={muted ? 'Sound on' : 'Sound off'} onPress={onToggleSound}>
-                {muted ? <VolumeX size={18} color={CREAM} /> : <Volume2 size={18} color={CREAM} />}
+              <RoundButton label={top ? 'Tilted view' : 'Top view'} onPress={() => setTop(api.current?.toggleTop() === 'top')} active={top}>
+                {top ? <Rotate3d size={18} color={CREAM} /> : <MapIcon size={18} color={CREAM} />}
               </RoundButton>
-            ) : null}
-            {onToggleMusic && !muted ? (
-              <RoundButton label={music ? 'Music off' : 'Music on'} onPress={onToggleMusic} active={music}>
-                <Music size={17} color={music ? CREAM : 'rgba(251,239,213,0.4)'} />
-              </RoundButton>
-            ) : null}
+              {onToggleSound ? (
+                <RoundButton label={muted ? 'Sound on' : 'Sound off'} onPress={onToggleSound}>
+                  {muted ? <VolumeX size={18} color={CREAM} /> : <Volume2 size={18} color={CREAM} />}
+                </RoundButton>
+              ) : null}
+              {onToggleMusic && !muted ? (
+                <RoundButton label={music ? 'Music off' : 'Music on'} onPress={onToggleMusic} active={music}>
+                  <Music size={17} color={music ? CREAM : 'rgba(251,239,213,0.4)'} />
+                </RoundButton>
+              ) : null}
+            </View>
+            <Prompt view={view} thinking={botThinking != null ? state.players[botThinking]!.name : null} />
+            <View style={{ width: 172 }} />
           </View>
-          <Prompt view={view} thinking={botThinking != null ? state.players[botThinking]!.name : null} />
-          <View style={{ width: 172 }} />
-        </View>
 
-        <View pointerEvents="none" style={{ position: 'absolute', top: pad.t, right: pad.r, width: 172 }} className="gap-1.5">
-          {view.seats.map((s) => (
-            <SeatPanel key={s.seat} s={s} thinking={botThinking === s.seat} />
-          ))}
-        </View>
+          <View pointerEvents="none" style={{ position: 'absolute', top: pad.t, right: pad.r, width: 172 }} className="gap-1.5">
+            {view.seats.map((s) => (
+              <SeatPanel key={s.seat} s={s} thinking={botThinking === s.seat} />
+            ))}
+          </View>
 
-        {showLog ? <Log state={state} me={me} top={pad.t + 48} left={pad.l} onClose={() => setShowLog(false)} /> : null}
+          {showLog ? <Log state={state} me={me} top={pad.t + 48} left={pad.l} onClose={() => setShowLog(false)} /> : null}
 
-        {/* Bottom: build bar, hand, actions. */}
-        <View pointerEvents="box-none" style={{ position: 'absolute', bottom: pad.b, left: pad.l, right: pad.r }} className="flex-row items-end justify-between">
-          <BuildBar
-            view={view}
-            mode={live}
-            onPick={(what) => {
-              const b = view.build.find((x) => x.what === what)!;
-              if (!b.ok) return setProblem(b.why ?? 'Not now');
-              if (what === 'dev') move({ t: 'buy' });
-              else {
+          {/* Bottom: build bar, hand, actions. */}
+          <View pointerEvents="box-none" style={{ position: 'absolute', bottom: pad.b, left: pad.l, right: pad.r }} className="flex-row items-end justify-between">
+            <BuildBar
+              view={view}
+              mode={live}
+              onPick={(what) => {
+                const b = view.build.find((x) => x.what === what)!;
+                if (!b.ok) return setProblem(b.why ?? 'Not now');
+                if (what === 'dev') move({ t: 'buy' });
+                else {
+                  tick();
+                  setMode(live.k === 'build' && live.what === what ? IDLE : { k: 'build', what });
+                }
+              }}
+            />
+            <HandRow view={view} onOpen={(card) => (tick(), setDevOpen(card))} />
+            <Actions
+              view={view}
+              trading={!!trading}
+              onRoll={() => move({ t: 'roll' })}
+              onEnd={() => move({ t: 'end' })}
+              onTrade={() => {
                 tick();
-                setMode(live.k === 'build' && live.what === what ? IDLE : { k: 'build', what });
-              }
-            }}
-          />
-          <HandRow view={view} onOpen={(card) => (tick(), setDevOpen(card))} />
-          <Actions
-            view={view}
-            trading={!!trading}
-            onRoll={() => move({ t: 'roll' })}
-            onEnd={() => move({ t: 'end' })}
-            onTrade={() => {
-              tick();
-              setTrading((t) => (t ? null : { tab: 'players' }));
-            }}
-          />
-        </View>
-
-        {view.discard > 0 ? <DiscardPanel hand={view.hand} owed={view.discard} onDone={(cards) => move({ t: 'discard', cards })} /> : null}
-        {live.k === 'steal' ? (
-          <StealPanel view={view} from={live.from} onPick={(from) => move({ t: 'robber', h: live.h, from }) && setMode(IDLE)} onCancel={() => setMode(IDLE)} />
-        ) : null}
-        {live.k === 'plenty' ? (
-          <PickPanel
-            title={DEV_INFO.plenty.label}
-            text="Choose two cards from the bank: the same kind twice, or two kinds."
-            count={2}
-            onCancel={() => setMode(IDLE)}
-            onDone={([a, b]) => move({ t: 'plenty', a: a!, b: b! }) && setMode(IDLE)}
-          />
-        ) : null}
-        {live.k === 'monopoly' ? (
-          <PickPanel
-            title={DEV_INFO.monopoly.label}
-            text="Name a card. Everyone gives you all of theirs."
-            count={1}
-            onCancel={() => setMode(IDLE)}
-            onDone={([r]) => move({ t: 'monopoly', r: r! }) && setMode(IDLE)}
-          />
-        ) : null}
-        {trading || view.outgoing ? (
-          <TradePanel
-            key={trading?.counter ? 'counter' : (trading?.tab ?? 'out')}
-            state={state}
-            view={view}
-            tab={trading?.tab ?? 'players'}
-            counterTo={trading?.counter && view.incoming ? view.incoming : undefined}
-            onMove={(a) => {
-              const ok = move(a);
-              if (ok && a.t === 'counter') setTrading(null);
-              return ok;
-            }}
-            onClose={() => setTrading(null)}
-          />
-        ) : null}
-        {view.incoming && !trading?.counter ? (
-          <Incoming state={state} view={view} top={pad.t + 44} onAnswer={(yes) => move({ t: 'reply', yes })} onCounter={() => (tick(), setTrading({ tab: 'players', counter: true }))} />
-        ) : null}
-        {devOpen ? (
-          <DevSheet
-            card={devOpen}
-            view={view}
-            onClose={() => setDevOpen(null)}
-            onPlay={() => {
-              setDevOpen(null);
-              if (devOpen === 'knight') move({ t: 'knight' });
-              else if (devOpen === 'roads') move({ t: 'roads' });
-              else if (devOpen === 'plenty') setMode({ k: 'plenty' });
-              else if (devOpen === 'monopoly') setMode({ k: 'monopoly' });
-            }}
-          />
-        ) : null}
-        {view.over ? <Results state={state} view={view} onNewGame={onNewGame} onExit={onExit} /> : null}
-
-        <GainChips state={state} me={me} bottom={pad.b + 120} />
-        {perf && stats ? (
-          <View pointerEvents="none" style={{ position: 'absolute', top: pad.t + 48, left: pad.l, backgroundColor: 'rgba(0,0,0,0.75)', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5 }}>
-            <Text className="font-mono text-[10px]" style={{ color: stats.fps >= 55 ? '#9BE38A' : stats.fps >= 35 ? '#F6CF62' : '#FF8A70' }}>
-              {stats.fps} fps · {stats.avgMs.toFixed(1)} ms avg · {stats.worstMs.toFixed(1)} ms worst
-            </Text>
-            <Text className="font-mono text-[10px] text-white">
-              {stats.calls} draws · {(stats.triangles / 1000).toFixed(0)}k tris · {stats.textures} tex ({stats.textureMB.toFixed(1)} MB)
-            </Text>
-            <Text className="font-mono text-[10px] text-white">
-              {stats.width}×{stats.height} @ {stats.dpr.toFixed(2)}x (screen {PixelRatio.get()}x) · {quality}
-            </Text>
-            <Text className="font-mono text-[10px] text-white/70" numberOfLines={1}>
-              {stats.renderer}
-            </Text>
+                setTrading((t) => (t ? null : { tab: 'players' }));
+              }}
+            />
           </View>
-        ) : null}
-        <Notes state={state} me={me} top={pad.t + 48} right={pad.r + 180} colors={view.seats.map((x) => x.color)} />
 
-        {problem ? (
-          <Animated.View entering={FadeIn} exiting={FadeOut} pointerEvents="none" style={{ position: 'absolute', top: pad.t + 50, alignSelf: 'center' }} className="rounded-full bg-[#2A1A10]/90 px-4 py-2">
-            <Text className="font-sans-bold text-[13px]" style={{ color: CREAM }}>
-              {problem}
-            </Text>
-          </Animated.View>
-        ) : null}
+          {view.discard > 0 ? <DiscardPanel hand={view.hand} owed={view.discard} onDone={(cards) => move({ t: 'discard', cards })} /> : null}
+          {live.k === 'steal' ? (
+            <StealPanel view={view} from={live.from} onPick={(from) => move({ t: 'robber', h: live.h, from }) && setMode(IDLE)} onCancel={() => setMode(IDLE)} />
+          ) : null}
+          {live.k === 'plenty' ? (
+            <PickPanel
+              title={DEV_INFO.plenty.label}
+              text="Choose two cards from the bank: the same kind twice, or two kinds."
+              count={2}
+              onCancel={() => setMode(IDLE)}
+              onDone={([a, b]) => move({ t: 'plenty', a: a!, b: b! }) && setMode(IDLE)}
+            />
+          ) : null}
+          {live.k === 'monopoly' ? (
+            <PickPanel
+              title={DEV_INFO.monopoly.label}
+              text="Name a card. Everyone gives you all of theirs."
+              count={1}
+              onCancel={() => setMode(IDLE)}
+              onDone={([r]) => move({ t: 'monopoly', r: r! }) && setMode(IDLE)}
+            />
+          ) : null}
+          {trading || view.outgoing ? (
+            <TradePanel
+              key={trading?.counter ? 'counter' : (trading?.tab ?? 'out')}
+              state={state}
+              view={view}
+              tab={trading?.tab ?? 'players'}
+              counterTo={trading?.counter && view.incoming ? view.incoming : undefined}
+              onMove={(a) => {
+                const ok = move(a);
+                if (ok && a.t === 'counter') setTrading(null);
+                return ok;
+              }}
+              onClose={() => setTrading(null)}
+            />
+          ) : null}
+          {view.incoming && !trading?.counter ? (
+            <Incoming state={state} view={view} top={pad.t + 44} onAnswer={(yes) => move({ t: 'reply', yes })} onCounter={() => (tick(), setTrading({ tab: 'players', counter: true }))} />
+          ) : null}
+          {devOpen ? (
+            <DevSheet
+              card={devOpen}
+              view={view}
+              onClose={() => setDevOpen(null)}
+              onPlay={() => {
+                setDevOpen(null);
+                if (devOpen === 'knight') move({ t: 'knight' });
+                else if (devOpen === 'roads') move({ t: 'roads' });
+                else if (devOpen === 'plenty') setMode({ k: 'plenty' });
+                else if (devOpen === 'monopoly') setMode({ k: 'monopoly' });
+              }}
+            />
+          ) : null}
+          {view.over ? <Results state={state} view={view} onNewGame={onNewGame} onExit={onExit} /> : null}
+
+          {perf && stats ? (
+            <View pointerEvents="none" style={{ position: 'absolute', top: pad.t + 48, left: pad.l, backgroundColor: 'rgba(0,0,0,0.75)', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5 }}>
+              <Text className="font-mono text-[10px]" style={{ color: stats.fps >= 55 ? '#9BE38A' : stats.fps >= 35 ? '#F6CF62' : '#FF8A70' }}>
+                {stats.fps} fps · {stats.avgMs.toFixed(1)} ms avg · {stats.worstMs.toFixed(1)} ms worst
+              </Text>
+              <Text className="font-mono text-[10px] text-white">
+                {stats.calls} draws · {(stats.triangles / 1000).toFixed(0)}k tris · {stats.textures} tex ({stats.textureMB.toFixed(1)} MB)
+              </Text>
+              <Text className="font-mono text-[10px] text-white">
+                {stats.width}×{stats.height} @ {stats.dpr.toFixed(2)}x (screen {PixelRatio.get()}x) · {quality}
+              </Text>
+              <Text className="font-mono text-[10px] text-white/70" numberOfLines={1}>
+                {stats.renderer}
+              </Text>
+            </View>
+          ) : null}
+          <Notes state={state} me={me} top={pad.t + 48} right={pad.r + 180} colors={view.seats.map((x) => x.color)} />
+
+          {problem ? (
+            <Animated.View entering={FadeIn} exiting={FadeOut} pointerEvents="none" style={{ position: 'absolute', top: pad.t + 50, alignSelf: 'center' }} className="rounded-full bg-[#2A1A10]/90 px-4 py-2">
+              <Text className="font-sans-bold text-[13px]" style={{ color: CREAM }}>
+                {problem}
+              </Text>
+            </Animated.View>
+          ) : null}
+        </FlyStage>
       </View>
     </CardArt.Provider>
   );
@@ -465,12 +491,12 @@ function RoundButton({ label, onPress, onLongPress, children, active }: { label:
 }
 
 /** A gold coin with a count, pinned to a card's corner. */
-function Coin({ n, small }: { n: number; small?: boolean }) {
-  const d = small ? 18 : 22;
+function Coin({ n, small, big }: { n: number; small?: boolean; big?: boolean }) {
+  const d = big ? 26 : small ? 18 : 22;
   return (
     <View style={{ position: 'absolute', right: -6, top: -6, minWidth: d, height: d, borderRadius: d / 2, borderWidth: 2, borderColor: '#FFF3CF', overflow: 'hidden' }}>
       <GradientView from="#FCE39A" to="#B57E1E" radius={d / 2} className="flex-1 items-center justify-center px-1">
-        <Text className="font-sans-bold" style={{ color: INK, fontSize: small ? 10 : 12 }}>
+        <Text className="font-sans-bold" style={{ color: INK, fontSize: big ? 14 : small ? 10 : 12 }}>
           {n}
         </Text>
       </GradientView>
@@ -480,6 +506,31 @@ function Coin({ n, small }: { n: number; small?: boolean }) {
 
 /** Card sizes, 2:3 as painted. */
 const CARD_SIZE = { small: [40, 60], md: [50, 75], lg: [180, 270] } as const;
+
+/** The trade panel's cards: as big as five fit across half the screen, up to 62 wide. */
+function useTradeCard(): [number, number] {
+  const { width } = useWindowDimensions();
+  const w = Math.round(Math.max(44, Math.min(62, ((width - 48) / 2 - 70) / 5)));
+  return [w, Math.round(w * 1.5)];
+}
+
+/** A card's back, for cards whose face I don't get to see. */
+function CardBack({ w, h }: { w: number; h: number }) {
+  return (
+    <View style={{ width: w, height: h, borderRadius: Math.max(5, w * 0.1), borderWidth: 2, borderColor: '#C99A42', overflow: 'hidden' }}>
+      <GradientView from="#7A4C2A" to="#3A2312" radius={Math.max(4, w * 0.1)} className="flex-1 items-center justify-center">
+        <View style={{ width: w * 0.42, height: w * 0.42, borderRadius: w, borderWidth: 1.5, borderColor: 'rgba(232,184,74,0.7)' }} />
+      </GradientView>
+    </View>
+  );
+}
+
+/** A flying card's face (see fly-cards.tsx). */
+function flyingFace(card: Flight['card'], w: number, h: number) {
+  if (!card) return <CardBack w={w} h={h} />;
+  if ('res' in card) return <ArtCard art={`card_${card.res}`} fallback={RES_INFO[card.res].color} label={RES_INFO[card.res].label} dims={[w, h]} />;
+  return <ArtCard art={`dev_${card.dev}`} fallback="#6C4BA8" label={DEV_INFO[card.dev].label} dims={[w, h]} />;
+}
 
 /**
  * A card: the whole painted card (frame and banner are part of the
@@ -494,6 +545,7 @@ function ArtCard({
   dim,
   small,
   size,
+  dims,
   onPress,
   picked,
   glow,
@@ -508,6 +560,8 @@ function ArtCard({
   dim?: boolean;
   small?: boolean;
   size?: keyof typeof CARD_SIZE;
+  /** An exact size instead (2:3). */
+  dims?: [number, number];
   onPress?: () => void;
   picked?: boolean;
   glow?: boolean;
@@ -516,7 +570,7 @@ function ArtCard({
 }) {
   const pictures = useContext(CardArt);
   const uri = pictures[art];
-  const [w, h] = CARD_SIZE[size ?? (small ? 'small' : 'md')];
+  const [w, h] = dims ?? CARD_SIZE[size ?? (small ? 'small' : 'md')];
   const r = Math.max(5, w * 0.1);
   const card = (
     <View
@@ -544,7 +598,7 @@ function ArtCard({
           </Text>
         </View>
       )}
-      {n != null && n > 0 ? <Coin n={n} small={small} /> : null}
+      {n != null && n > 0 ? <Coin n={n} small={small} big={w >= 56} /> : null}
     </View>
   );
   if (!onPress) return card;
@@ -555,9 +609,9 @@ function ArtCard({
   );
 }
 
-function ResCard({ r, n, dim, small, onPress, picked }: { r: Res; n?: number; dim?: boolean; small?: boolean; onPress?: () => void; picked?: boolean }) {
+function ResCard({ r, n, dim, small, dims, onPress, picked }: { r: Res; n?: number; dim?: boolean; small?: boolean; dims?: [number, number]; onPress?: () => void; picked?: boolean }) {
   const info = RES_INFO[r];
-  return <ArtCard art={`card_${r}`} fallback={info.color} label={info.label} n={n} dim={dim} small={small} onPress={onPress} picked={picked} a11y={info.label} />;
+  return <ArtCard art={`card_${r}`} fallback={info.color} label={info.label} n={n} dim={dim} small={small} dims={dims} onPress={onPress} picked={picked} a11y={info.label} />;
 }
 
 /** The dock shows the cards in this order. */
@@ -625,47 +679,51 @@ function Prompt({ view, thinking }: { view: TableView; thinking: string | null }
 // ---- Seats -----------------------------------------------------------------------------
 
 function SeatPanel({ s, thinking }: { s: SeatView; thinking: boolean }) {
+  const at = useAnchor(`seat-${s.seat}`);
+  const bump = useBump(`seat-${s.seat}`);
   return (
-    <Wood radius={12} className="flex-row items-center gap-2 py-1.5 pl-1.5 pr-2" style={s.turn ? { borderColor: GOLD, borderWidth: 2, transform: [{ translateX: -4 }] } : undefined}>
-      {/* A medallion in their colour with a gold rim. */}
-      <View style={{ width: 30, height: 30, borderRadius: 15, overflow: 'hidden' }}>
-        <GradientView from="#F6DE9C" to="#8A6420" radius={15} className="flex-1 items-center justify-center">
-          <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: s.color }} className="items-center justify-center">
-            {s.bot ? (
-              <Bot size={14} color={s.color === '#EFE8D8' ? INK : '#fff'} />
-            ) : (
-              <Text className="font-sans-bold text-[13px]" style={{ color: s.color === '#EFE8D8' ? INK : '#fff' }}>
-                {s.real.slice(0, 1).toUpperCase()}
-              </Text>
-            )}
-          </View>
-        </GradientView>
-      </View>
-      <View className="flex-1">
-        <View className="flex-row items-center">
-          <Text className="font-sans-bold text-[12px]" style={{ color: CREAM }} numberOfLines={1}>
-            {s.name}
-          </Text>
-          {thinking ? <Dots /> : null}
+    <Animated.View ref={at} collapsable={false} style={bump}>
+      <Wood radius={12} className="flex-row items-center gap-2 py-1.5 pl-1.5 pr-2" style={s.turn ? { borderColor: GOLD, borderWidth: 2, transform: [{ translateX: -4 }] } : undefined}>
+        {/* A medallion in their colour with a gold rim. */}
+        <View style={{ width: 30, height: 30, borderRadius: 15, overflow: 'hidden' }}>
+          <GradientView from="#F6DE9C" to="#8A6420" radius={15} className="flex-1 items-center justify-center">
+            <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: s.color }} className="items-center justify-center">
+              {s.bot ? (
+                <Bot size={14} color={s.color === '#EFE8D8' ? INK : '#fff'} />
+              ) : (
+                <Text className="font-sans-bold text-[13px]" style={{ color: s.color === '#EFE8D8' ? INK : '#fff' }}>
+                  {s.real.slice(0, 1).toUpperCase()}
+                </Text>
+              )}
+            </View>
+          </GradientView>
         </View>
-        <View className="flex-row items-center gap-1.5">
-          <Mini icon={<Layers size={9} color={s.cards > 7 ? '#FF9B7A' : CREAM} />} n={s.cards} hot={s.cards > 7} />
-          <Mini icon={<Sparkles size={9} color={CREAM} />} n={s.dev} />
-          <Mini icon={<Shield size={9} color={s.army ? GOLD : CREAM} />} n={s.knights} gold={s.army} />
-          <Mini icon={<Route size={9} color={s.longest ? GOLD : CREAM} />} n={s.road} gold={s.longest} />
-        </View>
-      </View>
-      {/* Points on a gold-rimmed badge. */}
-      <View style={{ width: 28, height: 28, borderRadius: 6, overflow: 'hidden' }}>
-        <GradientView from="#F6DE9C" to="#9A6E22" radius={6} className="flex-1 items-center justify-center p-[2px]">
-          <View style={{ flex: 1, alignSelf: 'stretch', borderRadius: 4, backgroundColor: '#2E1C0E' }} className="items-center justify-center">
-            <Text className="font-sans-bold text-[15px]" style={{ color: '#F4D27A' }}>
-              {s.points}
+        <View className="flex-1">
+          <View className="flex-row items-center">
+            <Text className="font-sans-bold text-[12px]" style={{ color: CREAM }} numberOfLines={1}>
+              {s.name}
             </Text>
+            {thinking ? <Dots /> : null}
           </View>
-        </GradientView>
-      </View>
-    </Wood>
+          <View className="flex-row items-center gap-1.5">
+            <Mini icon={<Layers size={9} color={s.cards > 7 ? '#FF9B7A' : CREAM} />} n={s.cards} hot={s.cards > 7} />
+            <Mini icon={<Sparkles size={9} color={CREAM} />} n={s.dev} />
+            <Mini icon={<Shield size={9} color={s.army ? GOLD : CREAM} />} n={s.knights} gold={s.army} />
+            <Mini icon={<Route size={9} color={s.longest ? GOLD : CREAM} />} n={s.road} gold={s.longest} />
+          </View>
+        </View>
+        {/* Points on a gold-rimmed badge. */}
+        <View style={{ width: 28, height: 28, borderRadius: 6, overflow: 'hidden' }}>
+          <GradientView from="#F6DE9C" to="#9A6E22" radius={6} className="flex-1 items-center justify-center p-[2px]">
+            <View style={{ flex: 1, alignSelf: 'stretch', borderRadius: 4, backgroundColor: '#2E1C0E' }} className="items-center justify-center">
+              <Text className="font-sans-bold text-[15px]" style={{ color: '#F4D27A' }}>
+                {s.points}
+              </Text>
+            </View>
+          </GradientView>
+        </View>
+      </Wood>
+    </Animated.View>
   );
 }
 
@@ -685,64 +743,80 @@ function Mini({ icon, n, hot, gold }: { icon: ReactNode; n: number; hot?: boolea
 const BUILD_ICON = { road: Route, settle: House, city: Castle, dev: Sparkles } as const;
 
 function BuildBar({ view, mode, onPick }: { view: TableView; mode: Mode; onPick: (what: 'road' | 'settle' | 'city' | 'dev') => void }) {
+  const deck = useAnchor('deck');
   return (
-    <Wood radius={14} className="gap-1 p-1.5">
-      {view.build.map((b) => {
-        const Icon = BUILD_ICON[b.what];
-        const on = mode.k === 'build' && mode.what === b.what;
-        return (
-          <Pressable
-            key={b.what}
-            accessibilityRole="button"
-            accessibilityLabel={b.what === 'dev' ? 'Buy a development card' : `Build a ${b.label.toLowerCase()}`}
-            accessibilityHint={b.why ?? undefined}
-            onPress={() => onPick(b.what)}
-            className="flex-row items-center gap-1.5 rounded-[10px] px-1.5 py-1"
-            style={{ backgroundColor: on ? GOLD : b.ok ? 'rgba(255,255,255,0.1)' : 'transparent', opacity: b.ok ? 1 : 0.55 }}
-          >
-            <Icon size={15} color={on ? INK : CREAM} />
-            <Cost cost={b.cost} missing={b.missing} size={10} />
-          </Pressable>
-        );
-      })}
-    </Wood>
+    <View ref={deck} collapsable={false}>
+      <Wood radius={14} className="gap-1 p-1.5">
+        {view.build.map((b) => {
+          const Icon = BUILD_ICON[b.what];
+          const on = mode.k === 'build' && mode.what === b.what;
+          return (
+            <Pressable
+              key={b.what}
+              accessibilityRole="button"
+              accessibilityLabel={b.what === 'dev' ? 'Buy a development card' : `Build a ${b.label.toLowerCase()}`}
+              accessibilityHint={b.why ?? undefined}
+              onPress={() => onPick(b.what)}
+              className="flex-row items-center gap-1.5 rounded-[10px] px-1.5 py-1"
+              style={{ backgroundColor: on ? GOLD : b.ok ? 'rgba(255,255,255,0.1)' : 'transparent', opacity: b.ok ? 1 : 0.55 }}
+            >
+              <Icon size={15} color={on ? INK : CREAM} />
+              <Cost cost={b.cost} missing={b.missing} size={10} />
+            </Pressable>
+          );
+        })}
+      </Wood>
+    </View>
   );
 }
 
 function HandRow({ view, onOpen }: { view: TableView; onOpen: (card: Dev) => void }) {
+  const pending = usePending();
+  const devAt = useAnchor('dev-hand');
   return (
     <View className="flex-row items-end gap-2">
       <Wood radius={16} className="flex-row items-end gap-2 px-2.5 pb-2 pt-3">
         {HAND_ORDER.map((r) => (
-          <View key={r}>
-            {/* The stack behind: deeper the more of them there are. */}
-            {Array.from({ length: Math.min(3, Math.max(0, view.hand[r] - 1)) }, (_, i) => (
-              <View
-                key={i}
-                style={{ position: 'absolute', width: 50, height: 75, borderRadius: 6, backgroundColor: '#E2C78E', borderWidth: 0.5, borderColor: '#A98142', left: (i + 1) * 3, top: -(i + 1) * 2.5, transform: [{ rotate: `${(i + 1) * 2.5}deg` }] }}
-              />
-            ))}
-            <ResCard r={r} n={view.hand[r]} dim={!view.hand[r]} />
-          </View>
+          <HandCard key={r} r={r} n={Math.max(0, view.hand[r] - pending[r])} />
         ))}
       </Wood>
       {view.dev.length ? (
-        <Wood radius={16} className="flex-row items-end gap-2 px-2.5 pb-2 pt-3">
-          {view.dev.map((d) => (
-            <ArtCard
-              key={d.card}
-              art={`dev_${d.card}`}
-              fallback="#6C4BA8"
-              label={DEV_INFO[d.card].label}
-              n={d.ready + d.fresh}
-              onPress={() => onOpen(d.card)}
-              glow={d.playable}
-              a11y={`${DEV_INFO[d.card].label}: ${d.why ?? 'ready to play'}`}
-            />
-          ))}
-        </Wood>
+        <View ref={devAt} collapsable={false}>
+          <Wood radius={16} className="flex-row items-end gap-2 px-2.5 pb-2 pt-3">
+            {view.dev.map((d) => (
+              <ArtCard
+                key={d.card}
+                art={`dev_${d.card}`}
+                fallback="#6C4BA8"
+                label={DEV_INFO[d.card].label}
+                n={d.ready + d.fresh}
+                onPress={() => onOpen(d.card)}
+                glow={d.playable}
+                a11y={`${DEV_INFO[d.card].label}: ${d.why ?? 'ready to play'}`}
+              />
+            ))}
+          </Wood>
+        </View>
       ) : null}
     </View>
+  );
+}
+
+/** One kind in my hand: its stack, where cards fly to, and a bump as each lands. */
+function HandCard({ r, n }: { r: Res; n: number }) {
+  const at = useAnchor(`hand-${r}`);
+  const bump = useBump(`hand-${r}`);
+  return (
+    <Animated.View ref={at} collapsable={false} style={bump}>
+      {/* The stack behind: deeper the more of them there are. */}
+      {Array.from({ length: Math.min(3, Math.max(0, n - 1)) }, (_, i) => (
+        <View
+          key={i}
+          style={{ position: 'absolute', width: 50, height: 75, borderRadius: 6, backgroundColor: '#E2C78E', borderWidth: 0.5, borderColor: '#A98142', left: (i + 1) * 3, top: -(i + 1) * 2.5, transform: [{ rotate: `${(i + 1) * 2.5}deg` }] }}
+        />
+      ))}
+      <ResCard r={r} n={n} dim={!n} />
+    </Animated.View>
   );
 }
 
@@ -878,6 +952,38 @@ function Panel({ title, children, onClose, wide }: { title: string; children: Re
   );
 }
 
+/** A panel sliding up from the bottom, the screen's full width: room for big cards. */
+function Sheet({ title, children, onClose }: { title: string; children: ReactNode; onClose?: () => void }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)} style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(10,6,3,0.45)' }} className="justify-end">
+      {onClose ? <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} /> : null}
+      <Animated.View
+        entering={SlideInDown.springify().damping(18)}
+        exiting={SlideOutDown.duration(160)}
+        style={{ marginHorizontal: Math.max(insets.left, insets.right, 12), maxHeight: '94%', borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderBottomWidth: 0, borderColor: '#C9A66B', overflow: 'hidden' }}
+      >
+        <GradientView from="#FBF0D6" to="#EED9AE" radius={0} className="px-4 pt-2.5" style={{ paddingBottom: Math.max(insets.bottom, 10) }}>
+          <View className="mb-1.5 items-center">
+            <View style={{ width: 44, height: 4, borderRadius: 2, backgroundColor: 'rgba(138,94,54,0.35)' }} />
+          </View>
+          <View className="mb-2 flex-row items-center justify-between">
+            <Text className="font-sans-bold text-[18px]" style={{ color: INK }}>
+              {title}
+            </Text>
+            {onClose ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} className="rounded-full bg-black/10 p-1.5">
+                <X size={18} color={INK} />
+              </Pressable>
+            ) : null}
+          </View>
+          <ScrollView bounces={false}>{children}</ScrollView>
+        </GradientView>
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
 function GoldButton({ children, onPress, disabled, label }: { children: ReactNode; onPress: () => void; disabled?: boolean; label: string }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={disabled} style={({ pressed }) => [{ opacity: disabled ? 0.4 : 1 }, pressed && { transform: [{ scale: 0.96 }] }]}>
@@ -898,22 +1004,44 @@ function PlainButton({ text, onPress }: { text: string; onPress: () => void }) {
   );
 }
 
-function Counter({ value, onChange, max }: { value: Partial<Hand>; onChange: (h: Partial<Hand>) => void; max?: Hand }) {
+function Counter({ value, onChange, max, card }: { value: Partial<Hand>; onChange: (h: Partial<Hand>) => void; max?: Hand; card: [number, number] }) {
   return (
     <View className="flex-row gap-2">
-      {RESOURCES.map((r) => {
+      {HAND_ORDER.map((r) => {
         const n = value[r] ?? 0;
         const top = max ? max[r] : 19;
+        const add = n < top ? () => (tick(), onChange({ ...value, [r]: n + 1 })) : undefined;
         return (
-          <View key={r} className="items-center gap-1">
-            <ResCard r={r} n={n} small dim={max ? !max[r] : false} onPress={n < top ? () => (tick(), onChange({ ...value, [r]: n + 1 })) : undefined} />
-            <Pressable accessibilityRole="button" accessibilityLabel={`One less ${RES_INFO[r].label}`} disabled={!n} onPress={() => onChange({ ...value, [r]: n - 1 })} className="rounded-full bg-black/10 p-0.5" style={{ opacity: n ? 1 : 0.3 }}>
-              <Minus size={12} color={INK} />
-            </Pressable>
+          <View key={r} className="items-center gap-1.5">
+            <ResCard r={r} n={n} dims={card} picked={n > 0} dim={max ? !max[r] : false} onPress={add} />
+            <View className="flex-row items-center gap-1">
+              <Step label={`One less ${RES_INFO[r].label}`} disabled={!n} onPress={() => (tick(), onChange({ ...value, [r]: n - 1 }))}>
+                <Minus size={13} color={INK} />
+              </Step>
+              <Step label={`One more ${RES_INFO[r].label}`} disabled={!add} onPress={() => add?.()}>
+                <Plus size={13} color={INK} />
+              </Step>
+            </View>
           </View>
         );
       })}
     </View>
+  );
+}
+
+function Step({ label, disabled, onPress, children }: { label: string; disabled?: boolean; onPress: () => void; children: ReactNode }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={disabled}
+      onPress={onPress}
+      hitSlop={4}
+      style={({ pressed }) => [{ width: 26, height: 26, borderRadius: 13, opacity: disabled ? 0.3 : 1, backgroundColor: pressed ? GOLD : 'rgba(138,94,54,0.18)' }]}
+      className="items-center justify-center"
+    >
+      {children}
+    </Pressable>
   );
 }
 
@@ -922,20 +1050,23 @@ const count = (h: Partial<Hand>) => RESOURCES.reduce((n, r) => n + (h[r] ?? 0), 
 function DiscardPanel({ hand, owed, onDone }: { hand: Hand; owed: number; onDone: (cards: Partial<Hand>) => void }) {
   const [pick, setPick] = useState<Partial<Hand>>({});
   const n = count(pick);
+  const card = useTradeCard();
   return (
-    <Panel title="A 7 was rolled">
-      <Text className="mb-2 text-[13px]" style={{ color: INK }}>
-        You have more than 7 cards. Choose {owed} to give back ({n} of {owed}).
-      </Text>
-      <Counter value={pick} onChange={(h) => count(h) <= owed && setPick(h)} max={hand} />
-      <View className="mt-3 flex-row justify-end">
+    <Sheet title="A 7 was rolled">
+      <View className="flex-row items-end justify-between gap-4">
+        <View className="flex-1">
+          <Text className="mb-2 text-[13px]" style={{ color: INK }}>
+            You have more than 7 cards. Choose {owed} to give back ({n} of {owed}).
+          </Text>
+          <Counter value={pick} onChange={(h) => count(h) <= owed && setPick(h)} max={hand} card={card} />
+        </View>
         <GoldButton label={`Give back ${owed}`} disabled={n !== owed} onPress={() => onDone(pick)}>
           <Text className="font-sans-bold text-[14px]" style={{ color: INK }}>
             Give back {owed}
           </Text>
         </GoldButton>
       </View>
-    </Panel>
+    </Sheet>
   );
 }
 
@@ -995,11 +1126,11 @@ function PickPanel({ title, text, count: n, onDone, onCancel }: { title: string;
   );
 }
 
-function Cards({ h }: { h: Partial<Hand> }) {
+function Cards({ h, small }: { h: Partial<Hand>; small?: boolean }) {
   return (
-    <View className="flex-row gap-1.5">
-      {RESOURCES.filter((r) => h[r]).map((r) => (
-        <ResCard key={r} r={r} n={h[r]} small />
+    <View className="flex-row gap-2">
+      {HAND_ORDER.filter((r) => h[r]).map((r) => (
+        <ResCard key={r} r={r} n={h[r]} small={small} />
       ))}
     </View>
   );
@@ -1036,10 +1167,11 @@ function TradePanel({
   const [tab, setTab] = useState(counterTo ? 'players' : firstTab);
   const [give, setGive] = useState<Partial<Hand>>(() => (counterTo ? fit(counterTo.want, view.hand) : {}));
   const [want, setWant] = useState<Partial<Hand>>(() => (counterTo ? { ...counterTo.give } : {}));
+  const card = useTradeCard();
   const out = view.outgoing;
   if (out) {
     return (
-      <Panel title="Your offer">
+      <Sheet title="Your offer">
         <View className="flex-row items-center justify-center gap-3">
           <Cards h={out.give} />
           <ArrowLeftRight size={18} color="#8A5E36" />
@@ -1070,11 +1202,11 @@ function TradePanel({
                       </GoldButton>
                     ) : c ? (
                       <>
-                        <Text className="text-[10px] text-black/55">give</Text>
-                        <Cards h={c.want} />
-                        <ArrowLeftRight size={12} color="#8A5E36" />
-                        <Text className="text-[10px] text-black/55">get</Text>
-                        <Cards h={c.give} />
+                        <Text className="text-[11px] font-sans-bold text-black/55">You give</Text>
+                        <Cards h={c.want} small />
+                        <ArrowLeftRight size={14} color="#8A5E36" />
+                        <Text className="text-[11px] font-sans-bold text-black/55">You get</Text>
+                        <Cards h={c.give} small />
                         <GoldButton label={`Accept ${s.name}'s counter-offer`} disabled={!canTake} onPress={() => onMove({ t: 'accept', with: s.seat })}>
                           <Check size={14} color={INK} />
                         </GoldButton>
@@ -1092,13 +1224,13 @@ function TradePanel({
         <View className="mt-3 flex-row justify-end">
           <PlainButton text="Withdraw offer" onPress={() => onMove({ t: 'cancel' })} />
         </View>
-      </Panel>
+      </Sheet>
     );
   }
   const same = HAND_ORDER.find((r) => give[r] && want[r]);
   const why = !count(give) ? 'Pick what you give' : !count(want) ? 'Pick what you want' : same ? `Can’t give and ask for ${RES_INFO[same].label.toLowerCase()}` : null;
   return (
-    <Panel title={counterTo ? `Counter ${state.players[counterTo.from]!.name}’s offer` : 'Trade'} onClose={onClose} wide>
+    <Sheet title={counterTo ? `Counter ${state.players[counterTo.from]!.name}’s offer` : 'Trade'} onClose={onClose}>
       {counterTo ? null : (
         <View className="mb-2 flex-row gap-1 rounded-[12px] p-1" style={{ backgroundColor: 'rgba(138,94,54,0.12)' }}>
           {(['players', 'bank'] as const).map((t) => (
@@ -1112,20 +1244,26 @@ function TradePanel({
         </View>
       )}
       {tab === 'bank' ? (
-        <BankTrade state={state} view={view} onMove={onMove} />
+        <BankTrade state={state} view={view} onMove={onMove} card={card} />
       ) : (
         <>
-          <Text className="mb-1 font-sans-bold text-[11px] uppercase text-black/50">You give</Text>
-          <Counter value={give} onChange={setGive} max={view.hand} />
-          <View className="my-1 items-center">
-            <ArrowLeftRight size={16} color="#8A5E36" />
+          <View className="flex-row items-center justify-between gap-2">
+            <View className="items-center">
+              <Text className="mb-1.5 font-sans-bold text-[12px] uppercase text-black/55">You give</Text>
+              <Counter value={give} onChange={setGive} max={view.hand} card={card} />
+            </View>
+            <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(138,94,54,0.15)' }} className="items-center justify-center">
+              <ArrowLeftRight size={18} color="#8A5E36" />
+            </View>
+            <View className="items-center">
+              <Text className="mb-1.5 font-sans-bold text-[12px] uppercase text-black/55">You receive</Text>
+              <Counter value={want} onChange={setWant} card={card} />
+            </View>
           </View>
-          <Text className="mb-1 font-sans-bold text-[11px] uppercase text-black/50">You receive</Text>
-          <Counter value={want} onChange={setWant} />
-          <Text className="mt-2 text-center text-[12px]" style={{ color: INK }}>
-            {why ?? `You give ${handText(give)} → you receive ${handText(want)}`}
-          </Text>
-          <View className="mt-2 flex-row items-center justify-between gap-2">
+          <View className="mt-3 flex-row items-center justify-between gap-3">
+            <Text className="flex-1 font-sans-bold text-[13px]" style={{ color: why ? 'rgba(59,42,30,0.55)' : INK }}>
+              {why ?? `You give ${handText(give)} → you receive ${handText(want)}`}
+            </Text>
             <PlainButton
               text="Clear"
               onPress={() => {
@@ -1135,21 +1273,21 @@ function TradePanel({
             />
             <GoldButton label={counterTo ? 'Send counter-offer' : 'Propose trade'} disabled={!!why} onPress={() => !why && onMove(counterTo ? { t: 'counter', give, want } : { t: 'offer', give, want })}>
               <ArrowLeftRight size={14} color={INK} />
-              <Text className="font-sans-bold text-[13px]" style={{ color: INK }}>
+              <Text className="font-sans-bold text-[14px]" style={{ color: INK }}>
                 {counterTo ? 'Send counter-offer' : 'Propose trade'}
               </Text>
             </GoldButton>
           </View>
         </>
       )}
-    </Panel>
+    </Sheet>
   );
 }
 
 const harbourText = (k: PortKind) => (k === 'any' ? '3:1 any' : `2:1 ${RES_INFO[k].label.toLowerCase()}`);
 
 /** With the bank: a kind to give at its best rate, a kind to get, the swap shown, then Confirm. */
-function BankTrade({ state, view, onMove }: { state: IsleState; view: TableView; onMove: (a: IsleAction) => boolean }) {
+function BankTrade({ state, view, onMove, card }: { state: IsleState; view: TableView; onMove: (a: IsleAction) => boolean; card: [number, number] }) {
   const [give, setGive] = useState<Res | null>(() => HAND_ORDER.find((r) => view.hand[r] >= view.rates[r]) ?? null);
   const [get, setGet] = useState<Res | null>(null);
   const rate = give ? view.rates[give] : 4;
@@ -1170,25 +1308,38 @@ function BankTrade({ state, view, onMove }: { state: IsleState; view: TableView;
       <Text className="mb-2 text-[11px]" style={{ color: INK }}>
         Harbours: {harbours.length ? harbours.map(harbourText).join(' · ') : 'none yet, so the bank takes 4 of a kind'}
       </Text>
-      <Text className="mb-1 font-sans-bold text-[11px] uppercase text-black/50">You give</Text>
-      <View className="flex-row gap-2">
-        {HAND_ORDER.map((r) => (
-          <View key={r} className="items-center gap-0.5">
-            <ResCard r={r} small n={view.hand[r]} picked={give === r} dim={view.hand[r] < view.rates[r]} onPress={() => (tick(), setGive(r))} />
-            <Text className="font-sans-bold text-[10px]" style={{ color: view.rates[r] < 4 ? '#1F4E9E' : 'rgba(0,0,0,0.5)' }}>
-              {view.rates[r]}:1
-            </Text>
+      <View className="flex-row items-center justify-between gap-2">
+        <View className="items-center">
+          <Text className="mb-1.5 font-sans-bold text-[12px] uppercase text-black/55">You give</Text>
+          <View className="flex-row gap-2">
+            {HAND_ORDER.map((r) => (
+              <View key={r}>
+                <ResCard r={r} dims={card} n={view.hand[r]} picked={give === r} dim={view.hand[r] < view.rates[r]} onPress={() => (tick(), setGive(r))} />
+                {/* The rate, on the card. */}
+                <View
+                  pointerEvents="none"
+                  style={{ position: 'absolute', bottom: -7, alignSelf: 'center', borderRadius: 8, paddingHorizontal: 6, paddingVertical: 1, backgroundColor: view.rates[r] < 4 ? '#1F4E9E' : '#5A3A22', borderWidth: 1.5, borderColor: '#FFF3CF' }}
+                >
+                  <Text className="font-sans-bold text-[11px] text-white">{view.rates[r]}:1</Text>
+                </View>
+              </View>
+            ))}
           </View>
-        ))}
+        </View>
+        <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(138,94,54,0.15)' }} className="items-center justify-center">
+          <ArrowLeftRight size={18} color="#8A5E36" />
+        </View>
+        <View className="items-center">
+          <Text className="mb-1.5 font-sans-bold text-[12px] uppercase text-black/55">You receive</Text>
+          <View className="flex-row gap-2">
+            {HAND_ORDER.map((r) => (
+              <ResCard key={r} r={r} dims={card} picked={get === r} dim={r === give || !state.bank[r]} onPress={() => (tick(), setGet(r))} />
+            ))}
+          </View>
+        </View>
       </View>
-      <Text className="mb-1 mt-2 font-sans-bold text-[11px] uppercase text-black/50">You receive</Text>
-      <View className="flex-row gap-2">
-        {HAND_ORDER.map((r) => (
-          <ResCard key={r} r={r} small picked={get === r} dim={r === give || !state.bank[r]} onPress={() => (tick(), setGet(r))} />
-        ))}
-      </View>
-      <View className="mt-2 flex-row items-center justify-between gap-2">
-        <Text className="flex-1 text-[12px]" style={{ color: INK }}>
+      <View className="mt-4 flex-row items-center justify-between gap-2">
+        <Text className="flex-1 font-sans-bold text-[13px]" style={{ color: why ? 'rgba(59,42,30,0.55)' : INK }}>
           {why ?? `Give ${rate} ${RES_INFO[give!].label.toLowerCase()} → receive 1 ${RES_INFO[get!].label.toLowerCase()}`}
         </Text>
         <GoldButton label="Confirm trade" disabled={!!why} onPress={() => !why && give && get && onMove({ t: 'bank', give, get })}>
@@ -1205,19 +1356,19 @@ function BankTrade({ state, view, onMove }: { state: IsleState; view: TableView;
 function Incoming({ state, view, top, onAnswer, onCounter }: { state: IsleState; view: TableView; top: number; onAnswer: (yes: boolean) => void; onCounter: () => void }) {
   const o = view.incoming!;
   return (
-    <Animated.View entering={FadeInDown} style={{ position: 'absolute', top, alignSelf: 'center', width: 360, borderRadius: 18, borderWidth: 1, borderColor: '#C9A66B', overflow: 'hidden' }}>
+    <Animated.View entering={FadeInDown.springify()} style={{ position: 'absolute', top, alignSelf: 'center', minWidth: 400, borderRadius: 18, borderWidth: 1, borderColor: '#C9A66B', overflow: 'hidden' }}>
       <GradientView from="#FBF0D6" to="#EED9AE" radius={18} className="p-3">
         <Text className="mb-1.5 text-center font-sans-bold text-[14px]" style={{ color: INK }}>
           {state.players[o.from]!.name} offers a trade
         </Text>
         <View className="flex-row items-center justify-center gap-3">
-          <View className="items-center gap-1">
-            <Text className="text-[10px] uppercase text-black/50">You get</Text>
+          <View className="items-center gap-1.5">
+            <Text className="font-sans-bold text-[11px] uppercase text-black/55">You get</Text>
             <Cards h={o.give} />
           </View>
-          <ArrowLeftRight size={18} color="#8A5E36" />
-          <View className="items-center gap-1">
-            <Text className="text-[10px] uppercase text-black/50">You give</Text>
+          <ArrowLeftRight size={20} color="#8A5E36" />
+          <View className="items-center gap-1.5">
+            <Text className="font-sans-bold text-[11px] uppercase text-black/55">You give</Text>
             <Cards h={o.want} />
           </View>
         </View>
@@ -1239,6 +1390,12 @@ function Incoming({ state, view, top, onAnswer, onCounter }: { state: IsleState;
 function Results({ state, view, onNewGame, onExit }: { state: IsleState; view: TableView; onNewGame?: () => void; onExit?: () => void }) {
   const order = [...view.seats].sort((a, b) => b.points - a.points);
   const won = view.winner === view.me;
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setShown(true), 1600);
+    return () => clearTimeout(t);
+  }, []);
+  if (!shown) return <Confetti pieces={won ? 70 : 40} />;
   return (
     <Panel title={won ? 'You won the island!' : `${view.seats[view.winner!]!.name} won`} wide>
       <View className="flex-row items-center gap-2">
@@ -1249,7 +1406,7 @@ function Results({ state, view, onNewGame, onExit }: { state: IsleState; view: T
       </View>
       <View className="mt-3 gap-1.5">
         {order.map((s, i) => (
-          <View key={s.seat} className="flex-row items-center gap-2 rounded-[12px] p-2" style={{ backgroundColor: i === 0 ? 'rgba(246,207,98,0.5)' : 'rgba(255,255,255,0.5)' }}>
+          <Animated.View key={s.seat} entering={FadeInDown.delay(250 + (order.length - 1 - i) * 220).springify()} className="flex-row items-center gap-2 rounded-[12px] p-2" style={{ backgroundColor: i === 0 ? 'rgba(246,207,98,0.5)' : 'rgba(255,255,255,0.5)' }}>
             <Text className="w-4 text-center font-sans-bold text-[15px]" style={{ color: INK }}>
               {i + 1}
             </Text>
@@ -1261,7 +1418,7 @@ function Results({ state, view, onNewGame, onExit }: { state: IsleState; view: T
             <Text className="w-8 text-right font-sans-bold text-[17px]" style={{ color: INK }}>
               {s.points}
             </Text>
-          </View>
+          </Animated.View>
         ))}
       </View>
       <View className="mt-4 flex-row justify-end gap-2">
@@ -1306,31 +1463,6 @@ function Log({ state, me, top, left, onClose }: { state: IsleState; me: number; 
   );
 }
 
-function GainChips({ state, me, bottom }: { state: IsleState; me: number; bottom: number }) {
-  const seen = useRef(state.n);
-  const [chips, setChips] = useState<{ id: string; r: Res; n: number }[]>([]);
-  useEffect(() => {
-    const first = state.n - state.log.length + 1;
-    const fresh = state.log.filter((e, i) => first + i > seen.current && e.k === 'gain' && e.p === me);
-    seen.current = state.n;
-    if (!fresh.length) return;
-    const add = fresh.flatMap((e, i) => (e.k === 'gain' ? RESOURCES.filter((r) => e.cards[r]).map((r) => ({ id: `${state.n}-${i}-${r}`, r, n: e.cards[r]! })) : []));
-    setChips((c) => [...c, ...add]);
-    const t = setTimeout(() => setChips((c) => c.filter((x) => !add.includes(x))), 1800);
-    return () => clearTimeout(t);
-  }, [state, me]);
-  return (
-    <View pointerEvents="none" style={{ position: 'absolute', bottom, alignSelf: 'center' }} className="flex-row gap-1.5">
-      {chips.map((c) => (
-        <Animated.View key={c.id} entering={FadeInDown.springify()} exiting={FadeOut} className="flex-row items-center gap-1 rounded-full px-2 py-1" style={{ backgroundColor: RES_INFO[c.r].color, borderWidth: 2, borderColor: '#fff' }}>
-          <Text className="font-sans-bold text-[13px] text-white">+{c.n}</Text>
-          <ResIcon r={c.r} size={14} />
-        </Animated.View>
-      ))}
-    </View>
-  );
-}
-
 /** Short notes about what just happened (shared with the web: notesFor), and a banner when a new turn starts. */
 function Notes({ state, me, top, right, colors }: { state: IsleState; me: number; top: number; right: number; colors: string[] }) {
   const prev = useRef(state);
@@ -1350,7 +1482,7 @@ function Notes({ state, me, top, right, colors }: { state: IsleState; me: number
   }, [state, me, colors]);
   useEffect(() => {
     if (!banner) return;
-    const t = setTimeout(() => setBanner(null), 1700);
+    const t = setTimeout(() => setBanner(null), BANNER_MS);
     return () => clearTimeout(t);
   }, [banner]);
   return (
@@ -1358,7 +1490,7 @@ function Notes({ state, me, top, right, colors }: { state: IsleState; me: number
       {banner ? (
         <Animated.View key={banner.id} entering={ZoomIn.springify()} exiting={FadeOut} pointerEvents="none" style={{ position: 'absolute', top: top + 30, alignSelf: 'center', borderRadius: 14, overflow: 'hidden', borderWidth: 2, borderColor: banner.mine ? '#FFF3CF' : '#2A180B' }}>
           <GradientView from={banner.mine ? '#FCE6A2' : '#4A2E18'} to={banner.mine ? '#E3B24A' : '#2E1C0E'} radius={12} className="flex-row items-center gap-2 px-6 py-2.5">
-            <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: banner.color, borderWidth: 1.5, borderColor: '#fff' }} />
+            <Animated.View entering={ZoomIn.delay(120).springify()} style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: banner.color, borderWidth: 2.5, borderColor: '#F4D27A' }} />
             <Text className="font-sans-bold text-[20px]" style={{ color: banner.mine ? INK : CREAM }}>
               {banner.text}
             </Text>

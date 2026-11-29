@@ -12,14 +12,19 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 export const TILE_TOP = 0.26;
 
 export const COLORS = {
-  sea: '#1C6A8A',
-  shallow: '#3FB0BE',
+  sea: '#1D566A',
+  shallow: '#4A9196',
   foam: '#EAF6F1',
   sand: '#E8C47A',
   sandDark: '#C9AE72',
   earth: '#6A4A2C',
   wood: '#A47148',
   woodDark: '#6E4A2E',
+  // The board's frame and the table it stands on.
+  frame: '#9A6A3C',
+  frameDark: '#5E3B1F',
+  table: '#6E4226',
+  tableDark: '#2F1A0E',
   cream: '#F3E7CC',
   ink: '#3B2A1E',
   red: '#B5281F',
@@ -259,15 +264,6 @@ export function boatGeometry() {
     piece(new THREE.BoxGeometry(0.3, 0.01, 0.13), '#A47148', { at: [0, 0.075, 0] }),
     piece(new THREE.CylinderGeometry(0.008, 0.008, 0.36, 5), '#5B3B24', { at: [0.02, 0.25, 0] }),
     piece(new THREE.ConeGeometry(0.11, 0.26, 3), '#F6EEDB', { at: [0.0, 0.24, 0], scale: [1, 1, 0.12], rot: [0, 0, 0] }),
-  ]);
-}
-
-/** A little island far out to sea: a hump of green on a sandy foot. */
-export function farIslandGeometry() {
-  return merge([
-    piece(new THREE.CylinderGeometry(1, 1.15, 0.12, 14), '#D9BC7E', { at: [0, 0.06, 0] }),
-    piece(new THREE.SphereGeometry(0.9, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), '#4E8C4A', { at: [0, 0.1, 0], scale: [1, 0.55, 0.85] }),
-    piece(new THREE.ConeGeometry(0.45, 0.7, 7), '#7F8A86', { at: [0.3, 0.45, -0.1] }),
   ]);
 }
 

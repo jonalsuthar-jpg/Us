@@ -12,6 +12,7 @@
  * from the state alone and carries an id made from the move count, so if
  * both phones ever play it, it still only counts once.
  */
+import { AWARD_MS, BANNER_MS, DICE_LAND_S, FLIGHT_GAP_MS, FLIGHT_MS } from './timing';
 import { greedyMove } from './bots/greedy';
 import { hardMove } from './bots/hard';
 import { apply, newGame, waitingOn, type IsleAction, type IsleState, type Seat } from './rules';
@@ -61,11 +62,28 @@ const realClock: IsleClock = {
   cancel: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
 };
 
-/** How long a bot waits before moving, so we can follow what it does. */
+/** How long a bot waits before moving, so we can follow what it does: long enough for what just
+ *  happened (dice, cards flying, a piece landing, an award) to play out first. */
 export function botDelay(s: IsleState): number {
   // Answering a trade or giving back cards is quicker than playing a turn.
   const answer = s.phase === 'discard' || s.offer != null;
-  return (answer ? 700 : 1000) + (s.mv % 5) * 150;
+  let ms = (answer ? 1200 : 1600) + (s.mv % 5) * 200;
+  // What the last move did: the events since the one before it.
+  let cards = 0;
+  for (let i = s.log.length - 1; i >= 0; i--) {
+    const e = s.log[i]!;
+    if (e.k === 'gain') cards += Object.values(e.cards).reduce((n, c) => n + (c ?? 0), 0);
+    else if (e.k === 'longest' || e.k === 'army') ms += AWARD_MS;
+    else {
+      if (e.k === 'roll') ms += DICE_LAND_S * 1000 + (cards ? FLIGHT_MS + Math.min(cards, 12) * FLIGHT_GAP_MS : 0);
+      else if (e.k === 'settle' || e.k === 'city' || e.k === 'road') ms += 900;
+      else if (e.k === 'play' || e.k === 'buy' || e.k === 'trade' || e.k === 'bank' || e.k === 'monopoly') ms += 1300;
+      else if (e.k === 'end' || e.k === 'start') ms += BANNER_MS;
+      else if (e.k === 'steal') ms += FLIGHT_MS;
+      break;
+    }
+  }
+  return ms;
 }
 
 const SAVE_GAP_MS = 250;

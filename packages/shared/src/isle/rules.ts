@@ -86,12 +86,19 @@ export interface Counter {
   want: Partial<Hand>;
 }
 
+/** Which land paid how many of a gain's cards (for the cards flying off the board). */
+export interface GainFrom {
+  h: number;
+  r: Res;
+  n: number;
+}
+
 export type IsleEvent =
   | { k: 'start'; p: number }
   | { k: 'settle' | 'city'; p: number; v: number }
   | { k: 'road'; p: number; e: number }
   | { k: 'roll'; p: number; d: [number, number] }
-  | { k: 'gain'; p: number; cards: Partial<Hand> }
+  | { k: 'gain'; p: number; cards: Partial<Hand>; from?: GainFrom[] }
   | { k: 'discard'; p: number; n: number }
   | { k: 'robber'; p: number; h: number }
   | { k: 'steal'; p: number; from: number }
@@ -102,7 +109,8 @@ export type IsleEvent =
   | { k: 'offer'; p: number }
   | { k: 'counter'; p: number }
   | { k: 'trade'; p: number; with: number }
-  | { k: 'longest' | 'army'; p: number | null }
+  | { k: 'longest'; p: number | null; edges?: number[] }
+  | { k: 'army'; p: number | null }
   | { k: 'end'; p: number }
   | { k: 'win'; p: number };
 
@@ -313,20 +321,26 @@ export const harboursOf = (s: IsleState, p: number): PortKind[] =>
   s.board.ports.filter((port) => TOPOLOGY.edges[port.edge]!.v.some((v) => s.towns[v]?.p === p)).map((x) => x.kind);
 
 /** The longest run of a seat's roads, where another seat's town breaks the run. */
-export function longestRoad(s: IsleState, p: number): number {
+export const longestRoad = (s: IsleState, p: number): number => longestRun(s, p).length;
+
+/** The roads of a seat's longest run, in order along it. */
+export function longestRun(s: IsleState, p: number): number[] {
   const mine = s.roads.flatMap((r, e) => (r === p ? [e] : []));
-  if (!mine.length) return 0;
+  if (!mine.length) return [];
   const used = new Set<number>();
-  let best = 0;
+  const path: number[] = [];
+  let best: number[] = [];
   const walk = (v: number, len: number) => {
-    best = Math.max(best, len);
+    if (len > best.length) best = path.slice();
     const t = s.towns[v];
     if (len > 0 && t && t.p !== p) return;
     for (const e of TOPOLOGY.verts[v]!.edges) {
       if (s.roads[e] !== p || used.has(e)) continue;
       used.add(e);
+      path.push(e);
       const [a, b] = TOPOLOGY.edges[e]!.v;
       walk(a === v ? b : a, len + 1);
+      path.pop();
       used.delete(e);
     }
   };
@@ -347,7 +361,7 @@ function updateLongest(s: IsleState) {
   }
   if (next !== holder) {
     s.longest = next;
-    note(s, { k: 'longest', p: next });
+    note(s, next == null ? { k: 'longest', p: next } : { k: 'longest', p: next, edges: longestRun(s, next) });
   }
 }
 
@@ -373,12 +387,18 @@ function checkWin(s: IsleState) {
 
 function produce(s: IsleState, total: number) {
   const owed = s.players.map(() => emptyHand());
+  const from: GainFrom[][] = s.players.map(() => []);
   TOPOLOGY.hexes.forEach((hex, h) => {
     if (s.board.numbers[h] !== total || h === s.robber) return;
     const res = s.board.terrain[h] as Res;
     for (const v of hex.verts) {
       const t = s.towns[v];
-      if (t) owed[t.p]![res] += t.city ? 2 : 1;
+      if (!t) continue;
+      const n = t.city ? 2 : 1;
+      owed[t.p]![res] += n;
+      const at = from[t.p]!.find((f) => f.h === h);
+      if (at) at.n += n;
+      else from[t.p]!.push({ h, r: res, n });
     }
   });
   for (const r of RESOURCES) {
@@ -391,7 +411,14 @@ function produce(s: IsleState, total: number) {
   owed.forEach((h, p) => {
     if (!handSize(h)) return;
     give(s, p, h);
-    note(s, { k: 'gain', p, cards: trim(h) });
+    // Where the cards came from, cut down to what the bank could pay.
+    const left = { ...h };
+    const paid = from[p]!.flatMap((f) => {
+      const n = Math.min(f.n, left[f.r]);
+      left[f.r] -= n;
+      return n ? [{ ...f, n }] : [];
+    });
+    note(s, { k: 'gain', p, cards: trim(h), from: paid });
   });
 }
 
@@ -735,13 +762,16 @@ function setupStep(s: IsleState, p: number, a: IsleAction): string | null {
     // The second town brings a card from each land around it.
     if (s.setupStep >= 8) {
       const got = emptyHand();
+      const from: GainFrom[] = [];
       for (const h of TOPOLOGY.verts[a.v]!.hexes) {
         const t = s.board.terrain[h]!;
-        if (t !== 'desert') got[t]++;
+        if (t === 'desert') continue;
+        got[t]++;
+        from.push({ h, r: t, n: 1 });
       }
       if (handSize(got)) {
         give(s, p, got);
-        note(s, { k: 'gain', p, cards: trim(got) });
+        note(s, { k: 'gain', p, cards: trim(got), from });
       }
     }
   } else {

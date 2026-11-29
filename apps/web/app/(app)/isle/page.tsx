@@ -8,7 +8,7 @@ import { FeatureOff } from '@/components/app/feature-off';
 const IsleView = dynamic(() => import('@/components/isle/isle-view').then((m) => m.IsleView), {
   ssr: false,
   loading: () => (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#A9D8E8]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#140B06]">
       <span className="h-10 w-10 animate-spin rounded-full border-4 border-white/40 border-t-white" aria-label="Opening the island" />
     </div>
   ),
