@@ -414,4 +414,77 @@ describe('isle store', () => {
       expect(couple.move(other, { t: 'away', on: true })).toBe('not your seat');
     });
   });
+  describe('never floods the server', () => {
+    const SOLO = [
+      { id: 'a', name: 'A', bot: false },
+      { id: 'bot:1', name: 'B1', bot: true },
+      { id: 'bot:2', name: 'B2', bot: true },
+      { id: 'bot:3', name: 'B3', bot: true },
+    ];
+    async function oneMoveMade() {
+      const clock = new Clock();
+      const server = new Server();
+      const silent: IsleLink = { send: () => {}, on: () => () => {} };
+      const st = new IsleStore(server.api(), silent, 'a', clock);
+      await st.open();
+      await st.start(SOLO, 23);
+      await clock.run(10);
+      return { clock, server, st };
+    }
+    const failing = (api: IsleApi, how: { save?: () => Promise<number>; load?: () => Promise<IsleGame | null> }) => {
+      let saves = 0;
+      let loads = 0;
+      const wrapped: IsleApi = {
+        load: () => (loads++, how.load ? how.load() : api.load()),
+        start: (x) => api.start(x),
+        save: (id, x) => (saves++, how.save ? how.save() : api.save(id, x)),
+      };
+      return { wrapped, count: () => ({ saves, loads }) };
+    };
+
+    it('a server that always fails: a few saves, slower and slower, then it stops', async () => {
+      const clock = new Clock();
+      const server = new Server();
+      const f = failing(server.api(), { save: () => Promise.reject(new Error('503')) });
+      const silent: IsleLink = { send: () => {}, on: () => () => {} };
+      const st = new IsleStore(f.wrapped, silent, 'a', clock);
+      await st.open();
+      await st.start(SOLO, 21);
+      // The bots play on here, each move another thing to save; I play mine too.
+      for (let i = 0; i < 600; i++) {
+        playHumans(st);
+        await clock.run(1000);
+      }
+      // Ten minutes: eight tries backing off, then about one a minute.
+      expect(f.count().saves).toBeLessThanOrEqual(20);
+    }, 60000);
+
+    it('stale while every load fails: backs off and stops', async () => {
+      const clock = new Clock();
+      const server = new Server();
+      const f = failing(server.api(), { save: () => Promise.reject(new StaleIsleError()), load: () => Promise.reject(new Error('503')) });
+      const silent: IsleLink = { send: () => {}, on: () => () => {} };
+      const st = new IsleStore(f.wrapped, silent, 'a', clock);
+      await st.start(SOLO, 22);
+      for (let i = 0; i < 600; i++) {
+        playHumans(st);
+        await clock.run(1000);
+      }
+      expect(f.count().saves).toBeLessThanOrEqual(20);
+    }, 60000);
+
+    it('the game is gone from the server, or over there: nothing more is saved', async () => {
+      const { clock, server, st } = await oneMoveMade();
+      // The saved game is finished elsewhere.
+      const row = [...server.games.values()][0]!;
+      row.state = { ...row.state, phase: 'over', mv: row.state.mv + 50 };
+      row.status = 'over';
+      const before = server.saves + server.stale;
+      playHumans(st);
+      await clock.run(5 * 60_000);
+      // One stale save, a load that shows it over, and then nothing.
+      expect(server.saves + server.stale - before).toBeLessThanOrEqual(1);
+      expect(stateOf(st).phase).toBe('over');
+    }, 60000);
+  });
 });

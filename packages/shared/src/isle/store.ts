@@ -91,6 +91,15 @@ export function botDelay(s: IsleState): number {
 }
 
 const SAVE_GAP_MS = 250;
+/**
+ * A save that fails waits longer each time (1 s, 2 s, 4 s … 30 s), and after
+ * this many in a row tries only once a minute until one lands. Saving without
+ * a pause once flooded the server and took the whole app down with it.
+ */
+const SAVE_BACKOFF_MS = 1000;
+const SAVE_BACKOFF_MAX_MS = 30_000;
+const SAVE_GIVE_UP = 8;
+const RESYNC_AFTER_GIVE_UP_MS = 60_000;
 const HEARTBEAT_MS = 15_000;
 const GONE_AFTER_MS = 40_000;
 /** With takeover on: how long someone the game waits on can be gone before a bot plays for them. */
@@ -118,6 +127,10 @@ export class IsleStore {
   private pending: Pending[] = [];
   private saving = false;
   private lastSaveAt = 0;
+  /** Saves that failed in a row (a stale save whose reload worked doesn't count). */
+  private failures = 0;
+  /** No save before this (backing off). */
+  private notBefore = 0;
   private saveTimer: unknown = null;
   /** When each other person was last heard from; only those here are kept. */
   private seen = new Map<string, number>();
@@ -194,6 +207,8 @@ export class IsleStore {
     const row = await this.api.load();
     this.loaded = true;
     if (!row) {
+      // Nothing saved (the game's gone): nothing of mine is left to save.
+      this.pending = [];
       if (!this.game) this.changed();
       return;
     }
@@ -321,6 +336,8 @@ export class IsleStore {
     const g = this.game;
     if (!g) return;
     if (!force && base.mv <= g.state.mv) return;
+    // Over on the server: nothing more can be saved.
+    if (force && base.phase === 'over') this.pending = [];
     let s = base;
     const kept: Pending[] = [];
     let played = false;
@@ -346,7 +363,7 @@ export class IsleStore {
 
   private queueSave() {
     if (this.saving || this.saveTimer != null || !this.pending.length || !this.game) return;
-    const wait = Math.max(0, this.lastSaveAt + SAVE_GAP_MS - this.clock.now());
+    const wait = Math.max(0, this.lastSaveAt + SAVE_GAP_MS - this.clock.now(), this.notBefore - this.clock.now());
     this.saveTimer = this.clock.later(() => {
       this.saveTimer = null;
       void this.save();
@@ -358,28 +375,49 @@ export class IsleStore {
     if (!g || !this.pending.length || this.saving) return;
     this.saving = true;
     this.lastSaveAt = this.clock.now();
-    let retry = false;
+    let failed = false;
     try {
       await this.api.save(g.id, g.state);
       this.pending = this.pending.filter((p) => !g.state.recent.includes(p.id));
     } catch (e) {
       if (e instanceof StaleIsleError) {
-        await this.load().catch(() => {});
+        // Behind what's saved: load it and play mine again on top. A load that fails counts as a failure.
+        failed = !(await this.load().then(
+          () => true,
+          () => false,
+        ));
         // Another phone may already be further on than what's saved.
         const now = this.game;
         if (now && !this.closed) this.link.send({ k: 'want', from: this.me, game: now.id, mv: now.state.mv });
       } else {
-        // Too fast, or the network: try again shortly.
-        retry = true;
+        // Too fast, or the network.
+        failed = true;
       }
     } finally {
       this.saving = false;
     }
     if (this.closed) return;
-    if (retry) {
-      this.lastSaveAt = this.clock.now() + 1000;
+    if (!failed) {
+      this.failures = 0;
+      this.notBefore = 0;
+    } else if (++this.failures >= SAVE_GIVE_UP) {
+      // The server's having a bad time: only one try a minute from now on, until one lands.
+      if (this.failures === SAVE_GIVE_UP) console.warn('[isle] saving keeps failing; trying once a minute');
+      this.notBefore = this.clock.now() + RESYNC_AFTER_GIVE_UP_MS;
+      this.loadLater(RESYNC_AFTER_GIVE_UP_MS);
+    } else {
+      const backoff = Math.min(SAVE_BACKOFF_MAX_MS, SAVE_BACKOFF_MS * 2 ** (this.failures - 1));
+      this.notBefore = this.clock.now() + backoff * (0.75 + Math.random() * 0.5);
     }
     this.queueSave();
+  }
+
+  private loadLater(ms: number) {
+    if (this.catchUp != null) return;
+    this.catchUp = this.clock.later(() => {
+      this.catchUp = null;
+      if (!this.closed) void this.load().catch(() => {});
+    }, ms);
   }
 
   private setHere(id: string, here: boolean) {
