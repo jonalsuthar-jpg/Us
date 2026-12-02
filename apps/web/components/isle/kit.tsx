@@ -5,9 +5,9 @@
  * painted cards (whole, frame and all, 2:3), gold coins and buttons, the
  * players' medallions. The table and its panels are built from these.
  */
-import { DEV_INFO, RES_INFO, RESOURCES, type Dev, type Hand, type Res, type SeatView } from '@us/shared/isle';
+import { DEV_INFO, faceUrl, RES_INFO, RESOURCES, type Dev, type Hand, type Res, type SeatView } from '@us/shared/isle';
 import { Bot, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
 /** Dark carved wood with a fine grain and a gold hairline inside its edge. */
@@ -260,25 +260,70 @@ export function Panel({ title, children, onClose, width = 460, z = 'z-30' }: { t
   );
 }
 
-/** A player's medallion: their colour inside a gold rim, their initial (or a robot for a bot). */
-export function Avatar({ s, size = 40 }: { s: Pick<SeatView, 'color' | 'bot' | 'real'>; size?: number }) {
+/**
+ * The two of us show our profile photos at the table (private links, never
+ * public files): IsleView gives them here, by profile id.
+ */
+export const IslePhotos = createContext<Record<string, string | null>>({});
+
+type PortraitSeat = Pick<SeatView, 'color' | 'bot' | 'real'> & Partial<Pick<SeatView, 'id' | 'face' | 'away' | 'turn'>>;
+
+/**
+ * A player's portrait: their painting (bots, guests) or profile photo (the
+ * two of us), else their initial (a robot for a bot), inside a ring of their
+ * colour and a gold rim. It glows when asked (whose turn); a seat a bot plays for
+ * someone away wears a small robot.
+ */
+export function Portrait({ s, size = 40, glow }: { s: PortraitSeat; size?: number; glow?: boolean }) {
+  const photos = useContext(IslePhotos);
+  const [broken, setBroken] = useState(false);
+  const src = broken ? null : (faceUrl('/isle/faces', s.face) ?? (s.id ? photos[s.id] : null) ?? null);
+  const ring = Math.max(2, Math.round(size * 0.07));
+  const on = !!glow;
   return (
-    <span className="shrink-0 rounded-full bg-gradient-to-b from-[#F6DE9C] via-[#C99A42] to-[#8A6420] p-[2px] shadow-[0_3px_6px_rgba(0,0,0,0.5)]">
+    <span className="relative inline-flex shrink-0">
       <span
-        className="flex items-center justify-center rounded-full font-serif font-bold shadow-[inset_0_2px_3px_rgba(255,255,255,0.35),inset_0_-3px_5px_rgba(0,0,0,0.3)]"
-        style={{
-          width: size,
-          height: size,
-          fontSize: size * 0.42,
-          background: `radial-gradient(circle at 35% 30%, ${s.color}, ${s.color} 45%, #00000055)`,
-          color: s.color === '#EFE8D8' ? '#3B2A1E' : '#fff',
-        }}
+        className={cn(
+          'rounded-full bg-gradient-to-b from-[#F6DE9C] via-[#C99A42] to-[#8A6420] p-[2px] shadow-[0_3px_6px_rgba(0,0,0,0.5)] transition-shadow duration-500',
+          on && 'animate-[isle-ring_1.8s_ease-in-out_infinite]',
+        )}
       >
-        {s.bot ? <Bot size={size * 0.48} /> : s.real.slice(0, 1).toUpperCase()}
+        <span className="block rounded-full" style={{ padding: ring, background: s.color }}>
+          <span
+            className="flex items-center justify-center overflow-hidden rounded-full font-serif font-bold shadow-[inset_0_2px_3px_rgba(255,255,255,0.35),inset_0_-3px_5px_rgba(0,0,0,0.3)]"
+            style={{
+              width: size,
+              height: size,
+              fontSize: size * 0.42,
+              background: src ? '#2E1C0E' : `radial-gradient(circle at 35% 30%, ${s.color}, ${s.color} 45%, #00000055)`,
+              color: s.color === '#EFE8D8' ? '#3B2A1E' : '#fff',
+            }}
+          >
+            {src ? (
+              <img src={src} alt="" draggable={false} onError={() => setBroken(true)} className="h-full w-full object-cover" />
+            ) : s.bot && !s.away ? (
+              <Bot size={size * 0.48} />
+            ) : (
+              s.real.slice(0, 1).toUpperCase()
+            )}
+          </span>
+        </span>
       </span>
+      {s.away ? (
+        <span
+          title="Away: a bot is playing for now"
+          className="absolute -bottom-0.5 -right-0.5 flex items-center justify-center rounded-full border border-[#2A180B] bg-[#E8B84A] text-[#3B2A1E]"
+          style={{ width: Math.max(14, size * 0.38), height: Math.max(14, size * 0.38) }}
+        >
+          <Bot size={Math.max(9, size * 0.24)} />
+        </span>
+      ) : null}
     </span>
   );
 }
+
+/** The portrait at the old name, for the panels that still call it so. */
+export const Avatar = Portrait;
 
 /** Points on a small gold shield. */
 export function PointsShield({ n, size = 'md' }: { n: number; size?: 'sm' | 'md' }) {
@@ -297,6 +342,8 @@ export function IsleKeyframes() {
     <style>{`
       @keyframes isle-fade { from { opacity: 0 } to { opacity: 1 } }
       @keyframes isle-rise-in { from { opacity: 0; transform: translateY(12px) scale(0.97) } to { opacity: 1; transform: none } }
+      @keyframes isle-ring { 0%, 100% { box-shadow: 0 0 0 2px #E8B84A, 0 0 10px 1px rgba(232,184,74,0.55) } 50% { box-shadow: 0 0 0 2px #FFE7A0, 0 0 22px 5px rgba(232,184,74,0.95) } }
+      @keyframes isle-bubble { 0% { opacity: 0; transform: translate(-50%, 6px) scale(0.6) } 12% { opacity: 1; transform: translate(-50%, 0) scale(1.08) } 20% { transform: translate(-50%, 0) scale(1) } 85% { opacity: 1 } 100% { opacity: 0; transform: translate(-50%, -6px) } }
       @keyframes isle-pop { 0% { transform: translateY(0) scale(1) } 35% { transform: translateY(-14px) scale(1.08) } 100% { transform: translateY(0) scale(1) } }
       @keyframes isle-glow { 0%,100% { box-shadow: 0 0 0 0 rgba(246,207,98,0), 0 10px 20px -8px rgba(0,0,0,0.7) } 50% { box-shadow: 0 0 0 10px rgba(246,207,98,0.32), 0 10px 20px -8px rgba(0,0,0,0.7) } }
       @keyframes isle-banner { 0% { opacity: 0; transform: translate(-50%, -16px) scale(0.96) } 12% { opacity: 1; transform: translate(-50%, 0) scale(1) } 85% { opacity: 1; transform: translate(-50%, 0) } 100% { opacity: 0; transform: translate(-50%, -8px) } }

@@ -1,4 +1,4 @@
-import type { IsleApi, IsleGame, IsleGuest } from '@us/shared/isle';
+import { faceReady, GUEST_FACES, type IsleApi, type IsleGame, type IsleGuest } from '@us/shared/isle';
 
 /**
  * Who I am on /islegame, kept in this browser: an id, a secret key and a
@@ -32,10 +32,22 @@ export function getGuest(): IsleGuest {
   const saved = read<IsleGuest>(GUEST);
   mine =
     saved && typeof saved.pid === 'string' && typeof saved.key === 'string'
-      ? { pid: saved.pid, key: saved.key, name: typeof saved.name === 'string' ? saved.name : '' }
-      : { pid: crypto.randomUUID(), key: crypto.randomUUID() + crypto.randomUUID(), name: '' };
+      ? { pid: saved.pid, key: saved.key, name: typeof saved.name === 'string' ? saved.name : '', face: faceReady(saved.face) ? saved.face : null }
+      : { pid: crypto.randomUUID(), key: crypto.randomUUID() + crypto.randomUUID(), name: '', face: null };
+  // A face of my own from the start, once there are some to pick from.
+  if (!mine.face) {
+    const ready = GUEST_FACES.filter((f) => faceReady(f));
+    if (ready.length) mine = { ...mine, face: ready[Math.floor(Math.random() * ready.length)]! };
+  }
   write(GUEST, mine);
   return mine;
+}
+
+export function setGuestFace(face: string): IsleGuest {
+  const g = { ...getGuest(), face };
+  mine = g;
+  write(GUEST, g);
+  return g;
 }
 
 export function setGuestName(name: string): IsleGuest {

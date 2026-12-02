@@ -15,7 +15,9 @@ import { useIsleSound } from './use-isle-sound';
  */
 export function IsleView() {
   const router = useRouter();
-  const { me, partner } = useCouple();
+  const { me, partner, mySlot, photoOf } = useCouple();
+  // Our own photos on our portraits (kept private: signed links, never public files).
+  const photos = { [me.id]: photoOf(mySlot), [partner.id]: photoOf(mySlot === 'a' ? 'b' : 'a') };
   // Only ever drawn in the browser (the page loads it with ssr: false), so the address is there to read.
   const [solo] = useState(() => new URLSearchParams(window.location.search).get('solo') === '1');
   const { store, snap } = useIsle({ solo });
@@ -58,6 +60,7 @@ export function IsleView() {
   return (
     <IsleTable
       {...audio}
+      photos={photos}
       state={snap.game.state}
       me={snap.seat}
       botThinking={snap.botThinking}

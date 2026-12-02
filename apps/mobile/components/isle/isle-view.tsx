@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useIsle, type IsleSound, type Seat } from '@us/shared/isle';
+import { seatsFor, useIsle, type IsleSound } from '@us/shared/isle';
 import { useCouple } from '@us/shared/react';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -8,20 +8,15 @@ import { phoneIsleSound } from '@/lib/isle-sound';
 import { Text } from '../ui/text';
 import { IsleTable } from './isle-table';
 
-/** The bots who make up the table: two when we play together, all three when one of us plays alone. */
-const BOTS: Seat[] = [
-  { id: 'bot:meera', name: 'Meera', bot: true },
-  { id: 'bot:kabir', name: 'Kabir', bot: true },
-  { id: 'bot:tara', name: 'Tara', bot: true },
-];
-
 /**
  * Isle, as the two of us share it: straight onto the board. The first time
  * (or when nothing's being played) a fresh island is dealt at once. Loaded
  * only when the island opens (see app/(app)/isle.tsx).
  */
 export function IsleView({ solo = false }: { solo?: boolean }) {
-  const { me, partner } = useCouple();
+  const { me, partner, mySlot, photoOf } = useCouple();
+  // Our own photos on our portraits (private links, kept on this phone only).
+  const photos = { [me.id]: photoOf(mySlot), [partner.id]: photoOf(mySlot === 'a' ? 'b' : 'a') };
   const { store, snap } = useIsle({ solo });
   const [problem, setProblem] = useState<string | null>(null);
   const starting = useRef(false);
@@ -51,10 +46,16 @@ export function IsleView({ solo = false }: { solo?: boolean }) {
     if (!store || starting.current) return;
     starting.current = true;
     store
+      // Two bots when we play together, all three when one of us plays alone.
       .start(
-        solo
-          ? [{ id: me.id, name: me.display_name || 'You', bot: false }, ...BOTS]
-          : [{ id: me.id, name: me.display_name || 'You', bot: false }, { id: partner.id, name: partner.display_name || 'Partner', bot: false }, ...BOTS.slice(0, 2)],
+        seatsFor(
+          solo
+            ? [{ id: me.id, name: me.display_name || 'You' }]
+            : [
+                { id: me.id, name: me.display_name || 'You' },
+                { id: partner.id, name: partner.display_name || 'Partner' },
+              ],
+        ),
       )
       .catch(() => setProblem('Couldn’t deal a new island. Try again in a moment.'))
       .finally(() => (starting.current = false));
@@ -75,6 +76,7 @@ export function IsleView({ solo = false }: { solo?: boolean }) {
   }
   return (
     <IsleTable
+      photos={photos}
       sound={sound}
       muted={muted}
       music={music}

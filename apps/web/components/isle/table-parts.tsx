@@ -13,6 +13,7 @@ import {
   DEV_INFO,
   lastRoll,
   RES_INFO,
+  type AwardKind,
   type BuildOption,
   type Dev,
   type IsleState,
@@ -44,7 +45,9 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
-import { Avatar, CAPTION, CardBack, CostChips, DevCard, Dots, PointsShield, ResCard, RoundButton, WOOD } from './kit';
+import { Bonuses, HeldAwards } from './awards';
+import { ReplyBubble, type Shown } from './bubbles';
+import { CAPTION, CardBack, CostChips, DevCard, Dots, PointsShield, Portrait, ResCard, RoundButton, WOOD } from './kit';
 
 /** The dock shows the cards in this order. */
 export const HAND_ORDER: Res[] = ['brick', 'wood', 'wool', 'grain', 'ore'];
@@ -120,7 +123,7 @@ export function TopBar({
         )}
         data-anchor="turn"
       >
-        <Avatar s={active} size={38} />
+        <Portrait s={active} size={38} glow={state.phase !== 'over'} />
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-[#FBEFD5]">
             <span className="truncate font-serif text-[15px] font-bold">{active.you ? 'Your turn' : `${active.name}’s turn`}</span>
@@ -174,7 +177,7 @@ export function TurnCard({ view, state, thinking }: { view: TableView; state: Is
       )}
     >
       <div className="flex items-center gap-2.5">
-        <Avatar s={active} size={36} />
+        <Portrait s={active} size={44} glow={state.phase !== 'over'} />
         <div className="min-w-0 flex-1">
           <div className="truncate font-serif text-[15px] font-bold leading-tight text-[#FBEFD5]">{active.you ? 'Your turn' : `${active.name}’s turn`}</div>
           <span className="text-[10px] font-semibold uppercase tracking-wider text-[#E8B84A]">{round}</span>
@@ -273,7 +276,21 @@ export function CornerButtons({
 
 // ---- Players ---------------------------------------------------------------------------
 
-export function PlayerPanel({ seats, thinking, goal }: { seats: SeatView[]; thinking: number | null; goal: number }) {
+export function PlayerPanel({
+  seats,
+  thinking,
+  goal,
+  state,
+  bubbles,
+  onAward,
+}: {
+  seats: SeatView[];
+  thinking: number | null;
+  goal: number;
+  state: IsleState;
+  bubbles: Record<number, Shown>;
+  onAward: (k: AwardKind) => void;
+}) {
   return (
     <div className={cn('pointer-events-auto flex flex-col gap-1.5 rounded-[14px] p-2', WOOD)}>
       <div className="flex items-center justify-between px-1">
@@ -281,13 +298,16 @@ export function PlayerPanel({ seats, thinking, goal }: { seats: SeatView[]; thin
         <span className="text-[10px] text-[#FBEFD5]/55">first to {goal}</span>
       </div>
       {seats.map((s) => (
-        <SeatRow key={s.seat} s={s} thinking={thinking === s.seat} />
+        <SeatRow key={s.seat} s={s} thinking={thinking === s.seat} bubble={bubbles[s.seat]} onAward={onAward} />
       ))}
+      <div className="mt-0.5 border-t border-[#E8B84A]/20 pt-1.5">
+        <Bonuses state={state} onOpen={onAward} w={22} className="justify-between" />
+      </div>
     </div>
   );
 }
 
-function SeatRow({ s, thinking }: { s: SeatView; thinking: boolean }) {
+function SeatRow({ s, thinking, bubble, onAward }: { s: SeatView; thinking: boolean; bubble?: Shown; onAward: (k: AwardKind) => void }) {
   return (
     <div
       data-anchor={`seat-${s.seat}`}
@@ -296,10 +316,12 @@ function SeatRow({ s, thinking }: { s: SeatView; thinking: boolean }) {
         s.turn ? 'border-[#E8B84A] bg-[#E8B84A]/15 shadow-[0_0_18px_-4px_rgba(232,184,74,0.9)]' : 'border-transparent bg-black/15',
       )}
     >
-      {/* Their colour down the left edge. */}
-      <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-full" style={{ background: s.color }} />
-      <div className="flex items-center gap-2 pl-1">
-        <Avatar s={s} size={30} />
+      <div className="flex items-center gap-2">
+        <span className="relative">
+          <Portrait s={s} size={40} glow={s.turn} />
+          <HeldAwards s={s} onOpen={onAward} />
+          <ReplyBubble b={bubble} />
+        </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1 truncate font-serif text-[14px] font-bold leading-tight">
             {s.name}
@@ -311,15 +333,10 @@ function SeatRow({ s, thinking }: { s: SeatView; thinking: boolean }) {
             <Stat icon={<Shield size={11} />} n={s.knights} gold={s.army} title={`${s.knights} knights played`} />
             <Stat icon={<Route size={11} />} n={s.road} gold={s.longest} title={`Longest road: ${s.road}`} />
           </div>
+          {s.away ? <div className="text-[10px] italic text-[#E8B84A]/80">away, a bot plays for now</div> : null}
         </div>
         <PointsShield n={s.points} size="sm" />
       </div>
-      {s.longest || s.army ? (
-        <div className="mt-1 flex flex-wrap gap-1 pl-[42px]">
-          {s.longest ? <Badge icon={<Route size={10} />} text="Longest road" /> : null}
-          {s.army ? <Badge icon={<Shield size={10} />} text="Largest army" /> : null}
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -333,14 +350,6 @@ function Stat({ icon, n, hot, gold, title }: { icon: ReactNode; n: number; hot?:
   );
 }
 
-function Badge({ icon, text }: { icon: ReactNode; text: string }) {
-  return (
-    <span className="flex items-center gap-1 rounded-full bg-gradient-to-b from-[#F6DE9C] to-[#D9A846] px-1.5 py-[1px] font-serif text-[9.5px] font-bold text-[#3B2A1E] shadow-[0_1px_2px_rgba(0,0,0,0.4)]">
-      {icon}
-      {text} +2
-    </span>
-  );
-}
 
 // ---- Actions ---------------------------------------------------------------------------
 

@@ -17,11 +17,14 @@ export interface IsleGuest {
   /** Secret: proves the seat is mine. */
   key: string;
   name: string;
+  /** The portrait I picked (faces.ts GUEST_FACES). */
+  face?: string | null;
 }
 
 export interface IsleRoomSeat {
   id: string;
   name: string;
+  face?: string;
 }
 
 export interface IsleRoom {
@@ -62,12 +65,12 @@ export function isleRooms(sb: UsClient, guest: IsleGuest) {
   const who = { p_pid: guest.pid, p_key: guest.key };
   return {
     async create(): Promise<IsleRoom> {
-      const { data, error } = await sb.rpc('create_isle_room', { p_name: guest.name, ...who });
+      const { data, error } = await sb.rpc('create_isle_room', { p_name: guest.name, p_face: guest.face ?? null, ...who });
       if (error) throw error;
       return asRoom(data)!;
     },
     async join(code: string): Promise<IsleRoom> {
-      const { data, error } = await sb.rpc('join_isle_room', { p_code: code, p_name: guest.name, ...who });
+      const { data, error } = await sb.rpc('join_isle_room', { p_code: code, p_name: guest.name, p_face: guest.face ?? null, ...who });
       if (error) throw error;
       return asRoom(data)!;
     },

@@ -90,6 +90,12 @@ export const DEV_ORDER: Dev[] = ['knight', 'roads', 'plenty', 'monopoly', 'vp'];
 
 export interface SeatView {
   seat: number;
+  /** The person's or bot's id (a profile id for the two of us). */
+  id: string;
+  /** Their portrait, if they have one (faces.ts). */
+  face: string | null;
+  /** A bot is playing for them while they're away. */
+  away: boolean;
   /** "You" for me, otherwise their name. */
   name: string;
   /** Their own name, even for me (for the avatar's letter). */
@@ -252,6 +258,9 @@ export function tableView(s: IsleState, me: number, mode: Mode = IDLE): TableVie
   const waiting = new Set(waitingOn(s));
   const seats: SeatView[] = s.players.map((pl, p) => ({
     seat: p,
+    id: pl.id,
+    face: pl.face ?? null,
+    away: !!pl.away,
     name: seatName(s, me, p),
     real: pl.name,
     color: PLAYER_COLORS[p]!,
@@ -432,3 +441,75 @@ export function logLines(s: IsleState, me: number): { n: number; text: string; p
 
 /** Points to win, for the score panel. */
 export const GOAL = WIN_POINTS;
+
+/** Longest Road and Largest Army: the two bonus cards, two points each. */
+export type AwardKind = 'longest' | 'army';
+
+export const AWARD_INFO: Record<AwardKind, { label: string; rule: string; need: number; unit: string; art: string }> = {
+  longest: {
+    label: 'Longest Road',
+    rule: 'The first unbroken road of 5 or more. Someone with a longer one takes it.',
+    need: 5,
+    unit: 'roads',
+    art: 'award_longest',
+  },
+  army: {
+    label: 'Largest Army',
+    rule: 'The first to play 3 knights. Someone who plays more takes it.',
+    need: 3,
+    unit: 'knights',
+    art: 'award_army',
+  },
+};
+
+export interface AwardStatus {
+  kind: AwardKind;
+  holder: number | null;
+  /** Each seat's road length or knights played. */
+  counts: number[];
+  /** What it takes to get it now: more than the holder, or the minimum. */
+  toTake: number;
+  /** One line for the card: who has it and who's close. */
+  line: string;
+}
+
+/** Where each bonus stands, for its card. */
+export function awardStatus(s: IsleState, me: number, kind: AwardKind): AwardStatus {
+  const info = AWARD_INFO[kind];
+  const counts = s.players.map((pl, p) => (kind === 'longest' ? longestRoad(s, p) : pl.knights));
+  const holder = kind === 'longest' ? s.longest : s.army;
+  const toTake = holder == null ? info.need : counts[holder]! + 1;
+  const name = (p: number) => seatName(s, me, p);
+  let line: string;
+  if (holder == null) {
+    const best = Math.max(...counts);
+    const leaders = counts.flatMap((c, p) => (c === best && c > 0 ? [p] : []));
+    line = leaders.length
+      ? `Nobody yet. Closest: ${leaders.map(name).join(', ')} with ${best} of ${info.need} ${info.unit}.`
+      : `Nobody yet. It takes ${info.need} ${info.unit}.`;
+  } else {
+    const has = holder === me ? 'have' : 'has';
+    line = `${name(holder)} ${has} it with ${counts[holder]} ${info.unit}.`;
+    if (holder !== me && me >= 0 && me < counts.length) line += ` You have ${counts[me]}; ${toTake} takes it.`;
+  }
+  return { kind, holder, counts, toTake, line };
+}
+
+/** A quick answer shown over a player's portrait. */
+export interface Bubble {
+  p: number;
+  kind: 'yes' | 'no' | 'counter';
+}
+
+/** The answers to the trade on offer that came in between two states, one bubble each. */
+export function replyBubbles(prev: IsleState | null, next: IsleState): Bubble[] {
+  const o = next.offer;
+  if (!o) return [];
+  const before = prev?.offer && prev.offer.from === o.from ? prev.offer : null;
+  const out: Bubble[] = [];
+  o.replies.forEach((r, p) => {
+    if (p === o.from || r === null || (before && before.replies[p] !== null)) return;
+    out.push({ p, kind: o.counters?.[p] ? 'counter' : r ? 'yes' : 'no' });
+  });
+  return out;
+}

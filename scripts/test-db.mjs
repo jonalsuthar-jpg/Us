@@ -1520,9 +1520,9 @@ await test('isle rooms: anyone with a name, only seated people save, saves go fo
   const B = { pid: 'bbbbbbbb-2222', key: 'key-of-ravi-0123456789' };
   const C = { pid: 'cccccccc-3333', key: 'key-of-neel-0123456789' };
 
-  const room = await call(`select public.create_isle_room('  Asha  ', $1, $2) r`, [A.pid, A.key]);
+  const room = await call(`select public.create_isle_room('  Asha  ', $1, $2, 'guest-03') r`, [A.pid, A.key]);
   assert.match(room.code, /^[A-HJ-NP-Z2-9]{6}$/);
-  assert.deepEqual(room.seats, [{ id: A.pid, name: 'Asha' }]);
+  assert.deepEqual(room.seats, [{ id: A.pid, name: 'Asha', face: 'guest-03' }]);
   assert.equal(room.status, 'lobby');
   await rejects(call(`select public.create_isle_room('', $1, $2) r`, [A.pid, A.key]), /name needed/, 'no name');
   await rejects(call(`select public.create_isle_room('X', 'bad id!', $1) r`, [A.key]), /bad player/, 'bad id');
@@ -1536,7 +1536,14 @@ await test('isle rooms: anyone with a name, only seated people save, saves go fo
   // Joining: a lower-case code is fine; the same person again keeps one seat; someone else's id needs their key.
   const r2 = await call(`select public.join_isle_room(lower($1), 'Ravi', $2, $3) r`, [room.code, B.pid, B.key]);
   assert.deepEqual(r2.seats.map((s) => s.name), ['Asha', 'Ravi']);
-  assert.equal((await call(`select public.join_isle_room($1, 'Ravi K', $2, $3) r`, [room.code, B.pid, B.key])).seats.length, 2);
+  assert.equal(r2.seats[1].face, undefined, 'no face picked');
+  // Again in the lobby: a new name and face; an unknown face is left out.
+  const r3 = await call(`select public.join_isle_room($1, 'Ravi K', $2, $3, 'guest-07') r`, [room.code, B.pid, B.key]);
+  assert.deepEqual(r3.seats[1], { id: B.pid, name: 'Ravi K', face: 'guest-07' });
+  const r4 = await call(`select public.join_isle_room($1, 'Ravi', $2, $3, '../evil') r`, [room.code, B.pid, B.key]);
+  assert.deepEqual(r4.seats[1], { id: B.pid, name: 'Ravi' });
+  // An older page, without a face, still works.
+  assert.equal((await call(`select public.join_isle_room($1, 'Ravi', $2, $3) r`, [room.code, B.pid, B.key])).seats.length, 2);
   await rejects(call(`select public.join_isle_room($1, 'Imp', $2, $3) r`, [room.code, B.pid, C.key]), /not your seat/, 'stolen id');
   await rejects(call(`select public.join_isle_room('ZZZZZZ', 'Neel', $1, $2) r`, [C.pid, C.key]), /no room/, 'no room');
   assert.equal(await call(`select public.get_isle_room('ZZZZZZ') r`), null);

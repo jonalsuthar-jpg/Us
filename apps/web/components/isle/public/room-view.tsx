@@ -22,9 +22,10 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { getSupabase } from '@/lib/supabase/client';
 import { BOTS, seatsFor } from '../bots';
 import { IsleTable } from '../isle-table';
-import { CAPTION, GoldButton, PARCHMENT, PlainButton } from '../kit';
+import { CAPTION, GoldButton, PARCHMENT, PlainButton, Portrait } from '../kit';
 import { useIsleSound } from '../use-isle-sound';
-import { getGuest, setGuestName } from './guest';
+import { FacePicker } from './face-picker';
+import { getGuest, setGuestFace, setGuestName } from './guest';
 import { IsleBackdrop } from './isle-home';
 import { Spinner } from './spinner';
 
@@ -185,6 +186,9 @@ export function RoomView({ code }: { code: string }) {
             onKeyDown={(e) => e.key === 'Enter' && name.trim() && void join(name)}
             className="mt-1 w-full rounded-[10px] border-2 border-[#8A5E36] bg-[#FFF9EA] px-3 py-2.5 text-[16px] text-[#3B2A1E] outline-none focus:border-[#C88E1E]"
           />
+          <div className="mt-4">
+            <FacePicker face={guest.face} name={name} onPick={(f) => setGuest(setGuestFace(f))} />
+          </div>
           <GoldButton className="mt-4 w-full" disabled={!name.trim() || busy} onClick={() => void join(name)}>
             {busy ? 'Joining…' : 'Join the table'}
           </GoldButton>
@@ -278,10 +282,13 @@ function Lobby({
         <ul className="mt-5 grid gap-2">
           {room.seats.map((s) => (
             <li key={s.id} className="flex items-center gap-3 rounded-[10px] bg-[#FFF9EA] px-3 py-2 ring-1 ring-[#8A5E36]/30">
-              <span
-                className={`h-2.5 w-2.5 shrink-0 rounded-full ${s.id === me || here.includes(s.id) ? 'bg-[#3E9A4A]' : 'bg-[#BCA27F]'}`}
-                title={s.id === me || here.includes(s.id) ? 'Here' : 'Not here just now'}
-              />
+              <span className="relative">
+                <Portrait s={{ color: '#8A6420', bot: false, real: s.name, face: s.face }} size={30} />
+                <span
+                  className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[#FFF9EA] ${s.id === me || here.includes(s.id) ? 'bg-[#3E9A4A]' : 'bg-[#BCA27F]'}`}
+                  title={s.id === me || here.includes(s.id) ? 'Here' : 'Not here just now'}
+                />
+              </span>
               <span className="flex-1 truncate font-serif text-[16px] font-bold text-[#3B2A1E]">
                 {s.name}
                 {s.id === me ? <span className="font-sans text-[13px] font-normal text-[#7A5A3A]"> (you)</span> : null}
@@ -291,7 +298,9 @@ function Lobby({
           ))}
           {bots.map((b) => (
             <li key={b.id} className="flex items-center gap-3 rounded-[10px] border border-dashed border-[#8A5E36]/50 px-3 py-2">
-              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#8A5E36]/40" />
+              <span className="opacity-70">
+                <Portrait s={{ color: '#8A6420', bot: true, real: b.name, face: b.face }} size={30} />
+              </span>
               <span className="flex-1 truncate font-serif text-[16px] text-[#7A5A3A]">{b.name}</span>
               <span className="text-[12px] text-[#8A6A4A]">bot, or a friend</span>
             </li>

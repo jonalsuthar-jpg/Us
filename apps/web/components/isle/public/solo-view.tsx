@@ -28,7 +28,7 @@ export function SoloView() {
     () => EMPTY,
   );
 
-  const deal = () => void store?.start(seatsFor([{ id: getGuest().pid, name: getGuest().name || 'You' }]));
+  const deal = () => void store?.start(seatsFor([{ id: getGuest().pid, name: getGuest().name || 'You', face: getGuest().face }]));
   // The first time, or the last game was someone else's on this browser: a fresh island.
   useEffect(() => {
     if (store && snap.loaded && (!snap.game || snap.seat < 0)) deal();

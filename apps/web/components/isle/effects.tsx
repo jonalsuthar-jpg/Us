@@ -9,9 +9,9 @@
  * countered, a card stolen) in the corner.
  */
 import { awardsFor, AWARD_MS, BANNER_MS, flightsFor, notesFor, type Award, type IsleNote, type IsleState, type Place } from '@us/shared/isle';
-import { Route, Shield } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
+import { AwardFace } from './awards';
 import { devArt, resArt, WOOD } from './kit';
 
 type Point = { x: number; y: number };
@@ -123,21 +123,11 @@ function AwardCard({ a, onDone }: { a: Shown; onDone: (id: string) => void }) {
       shine?.cancel();
     };
   }, [a, onDone]);
-  const Icon = a.what === 'longest' ? Route : Shield;
   return (
-    <div ref={ref} className="absolute" style={{ left: a.at.x, top: a.at.y, width: 170, height: 245, opacity: 0 }}>
+    <div ref={ref} className="absolute" style={{ left: a.at.x, top: a.at.y, width: 170, height: 255, opacity: 0 }}>
       <div className="absolute -inset-16 rounded-full bg-[radial-gradient(circle,rgba(255,214,110,0.45),transparent_65%)]" />
-      <div className="relative h-full w-full overflow-hidden rounded-[16px] border-[3px] border-[#FFF1C4] bg-gradient-to-b from-[#F8D978] to-[#B07A1C] p-2 shadow-[0_24px_50px_-12px_rgba(0,0,0,0.8)]">
-        <div className="flex h-full flex-col items-center justify-between rounded-[11px] border border-[#FFF1C4]/60 bg-[#3A2312] py-4">
-          <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#F4D27A]">+2 points</div>
-          <div className="flex h-20 w-20 items-center justify-center rounded-full border-2 border-[#F4D27A]" style={{ background: a.color }}>
-            <Icon size={42} color="#FFF8E4" />
-          </div>
-          <div className="text-center">
-            <div className="font-serif text-[21px] italic text-[#FBEFD5]">{a.what === 'longest' ? 'Longest Road' : 'Largest Army'}</div>
-            <div className="text-[13px] font-bold text-[#F4D27A]">{a.name}</div>
-          </div>
-        </div>
+      <div className="relative h-full w-full overflow-hidden rounded-[16px] shadow-[0_24px_50px_-12px_rgba(0,0,0,0.8)]">
+        <AwardFace kind={a.what} w={170} color={a.color} name={a.name} />
         <div ref={glint} className="absolute -bottom-10 -top-10 left-1/2 w-8 bg-white/80 opacity-0" />
       </div>
     </div>

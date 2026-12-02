@@ -36,6 +36,7 @@ import {
   TOPOLOGY,
   type Dev,
   type Hand,
+  type AwardKind,
   type Inset,
   type IsleAction,
   type IsleBoardApi,
@@ -47,10 +48,14 @@ import {
   type Res,
 } from '@us/shared/isle';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { cn } from '@/lib/cn';
 import { DevCardDialog, ResourceChooser } from './dev-cards';
 import { FlyCards, Notifications } from './effects';
 import { AdaptiveResolution, gpuFit, startDpr } from './gpu';
-import { IsleKeyframes } from './kit';
+import { AwardDetail } from './awards';
+import { useBubbles } from './bubbles';
+import { Dots, IsleKeyframes, IslePhotos } from './kit';
+import { BuildButton, PHONE_PROMPT, PHONE_TOP, PhoneMe, PhoneSeats, RotateNotice, usePhone } from './phone-table';
 import { DiscardPanel, Log, Results, StealPanel } from './panels';
 import { BuildPanel, CornerButtons, DevelopmentCardHand, DiceController, PlayerPanel, ResourceHand, TopBar, TurnCard } from './table-parts';
 import { AnsweredOffer, IncomingOffer, TradePanel, type TradeTab } from './trade';
@@ -71,6 +76,8 @@ export interface IsleTableProps {
   music?: boolean;
   onToggleSound?: () => void;
   onToggleMusic?: () => void;
+  /** The two of us: our profile photos by profile id, for our portraits. */
+  photos?: Record<string, string | null>;
 }
 
 /** The tiles' pictures, from public/isle/hex (scripts/build-isle-hexes.mjs). */
@@ -82,6 +89,7 @@ const SIDE_R = 262;
 const TOP = 64;
 /** On a narrow screen the turn line drops below the buttons. */
 const TOP_COMPACT = 118;
+const NO_PHOTOS: Record<string, string | null> = {};
 const GAP = 12;
 
 /** The trade panel, when open: which tab, or a counter to someone's offer. */
@@ -100,6 +108,7 @@ export function IsleTable({
   music = true,
   onToggleSound,
   onToggleMusic,
+  photos = NO_PHOTOS,
 }: IsleTableProps) {
   // What this computer's graphics can take (see gpu.tsx): asked once, before the board first draws.
   const [fit] = useState(gpuFit);
@@ -115,6 +124,8 @@ export function IsleTable({
   const [trading, setTrading] = useState<Trading>(null);
   const [devOpen, setDevOpen] = useState<Dev | null>(null);
   const [picked, setPicked] = useState<Partial<Record<Res, boolean>>>({});
+  const [award, setAward] = useState<AwardKind | null>(null);
+  const bubbles = useBubbles(state);
   const api = useRef<IsleBoardApi | null>(null);
   const colors = useMemo(() => view.seats.map((s) => s.color), [view.seats]);
   const seatNames = useMemo(() => view.seats.map((s) => ({ name: s.name, color: s.color })), [view.seats]);
@@ -229,15 +240,28 @@ export function IsleTable({
   }, []);
   // Smaller screens: the panels shrink together; narrow ones fold the side columns away behind two buttons.
   const screen = useScreen();
-  const compact = screen.w < 900;
-  const ui = compact ? Math.max(0.6, Math.min(0.85, screen.w / 560)) : Math.max(0.62, Math.min(1, screen.w / 1500, screen.h / 800));
+  // A phone held sideways gets its own layout (phone-table.tsx); held upright, it's asked to turn.
+  const { phone: onPhone, upright } = usePhone(screen.w, screen.h);
+  const [anyway, setAnyway] = useState(false);
+  const phone = onPhone && !upright;
+  const compact = !phone && screen.w < 900;
+  const ui = phone
+    ? Math.max(0.5, Math.min(0.64, screen.h / 640))
+    : compact
+      ? Math.max(0.6, Math.min(0.85, screen.w / 560))
+      : Math.max(0.62, Math.min(1, screen.w / 1500, screen.h / 800));
   const [drawer, setDrawer] = useState<'players' | 'build' | null>(null);
   // Wide: nothing along the top (the corner buttons sit in the columns), so the board has the full height above the dock.
-  const topH = compact ? TOP_COMPACT * ui : 0;
-  const sideL = compact ? 0 : SIDE_L * ui + GAP;
-  const sideR = compact ? 0 : SIDE_R * ui + GAP;
+  const topH = phone ? PHONE_TOP + PHONE_PROMPT : compact ? TOP_COMPACT * ui : 0;
+  const sideL = phone || compact ? 0 : SIDE_L * ui + GAP;
+  const sideR = phone ? SIDE_R * ui + GAP : compact ? 0 : SIDE_R * ui + GAP;
+  const myView = view.seats[me];
   // The board is framed strictly inside what the panels leave free: nothing covers it.
-  const inset = useMemo<Inset>(() => ({ left: sideL + GAP, right: sideR + GAP, top: topH + GAP, bottom: dockH + GAP / 2 }), [dockH, sideL, sideR, topH]);
+  // On a phone the island may run under the prompt and the top of my cards: every pixel of height counts.
+  const inset = useMemo<Inset>(
+    () => (phone ? { left: GAP, right: sideR + GAP, top: PHONE_TOP + 2, bottom: dockH * 0.45 } : { left: sideL + GAP, right: sideR + GAP, top: topH + GAP, bottom: dockH + GAP / 2 }),
+    [phone, dockH, sideL, sideR, topH],
+  );
 
   const openTrade = (tab: TradeTab) => setTrading({ tab });
   const corner = {
@@ -263,6 +287,7 @@ export function IsleTable({
   return (
     <div className="fixed inset-0 z-50 select-none overflow-hidden bg-[#140B06] font-sans">
       <IsleKeyframes />
+      <IslePhotos.Provider value={photos}>
       <BoardSurface api={api} onTap={tap} onPoint={point} hovering={!!hover}>
         {/*
           Drawn at the screen's own pixel density (capped at 2, or 1.5 on a built-in chip), antialiased only on a
@@ -283,6 +308,32 @@ export function IsleTable({
           {perf ? <IslePerf onStats={setStats} /> : null}
         </Canvas>
       </BoardSurface>
+
+      {phone ? (
+        <>
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center gap-2 px-2 pt-1.5" style={{ height: PHONE_TOP }}>
+            <div style={{ zoom: 0.8 }}>
+              <CornerButtons side="left" {...corner} />
+            </div>
+            <PhoneSeats view={view} thinking={botThinking} bubbles={bubbles} onSeat={() => setDrawer((d) => (d === 'players' ? null : 'players'))} onAward={setAward} />
+            <div style={{ zoom: 0.8 }}>
+              <CornerButtons side="right" {...corner} />
+            </div>
+          </div>
+          <div className="pointer-events-none absolute inset-x-0 z-10 flex justify-center px-2" style={{ top: PHONE_TOP }}>
+            <span
+              className={cn(
+                'max-w-[70%] truncate rounded-full bg-black/45 px-3 py-0.5 text-[12.5px] leading-snug',
+                view.canRoll || view.canEnd || view.marks || view.discard > 0 || view.incoming ? 'font-semibold text-[#F6CF62]' : 'text-[#FBEFD5]/90',
+              )}
+            >
+              {view.prompt}
+              {botThinking != null ? <Dots /> : null}
+            </span>
+          </div>
+          {myView ? <PhoneMe s={myView} bubble={bubbles[me]} onAward={setAward} /> : null}
+        </>
+      ) : null}
 
       {compact ? (
         <TopBar
@@ -306,25 +357,33 @@ export function IsleTable({
       ) : null}
 
       {/* Left: whose turn and what's happening, anything asked of me, then the players. */}
-      {!compact || drawer === 'players' ? (
+      {(!compact && !phone) || drawer === 'players' ? (
         <Column side="left" width={SIDE_L} ui={ui} top={topH} bottom={GAP}>
           <div className="flex flex-col gap-2">
-            {compact ? null : <CornerButtons side="left" {...corner} />}
-            {compact ? null : <TurnCard view={view} state={state} thinking={botThinking} />}
-            {asked}
-            <PlayerPanel seats={view.seats} thinking={botThinking} goal={GOAL} />
+            {compact || phone ? null : <CornerButtons side="left" {...corner} />}
+            {compact || phone ? null : <TurnCard view={view} state={state} thinking={botThinking} />}
+            {phone ? null : asked}
+            <PlayerPanel seats={view.seats} thinking={botThinking} goal={GOAL} state={state} bubbles={bubbles} onAward={setAward} />
           </div>
         </Column>
+      ) : null}
+      {/* A phone: anything asked of me, small, at the top middle. */}
+      {phone && asked ? (
+        <div className="pointer-events-none absolute left-1/2 z-20 -translate-x-1/2" style={{ top: topH + 4, zoom: ui }}>
+          <div className="w-[300px]">{asked}</div>
+        </div>
       ) : null}
 
       {/* Right: the turn's actions (dice, roll, end turn, trade), then building and the bank. */}
       {!compact || drawer === 'build' ? (
-        <Column side="right" width={SIDE_R} ui={ui} top={topH} bottom={GAP}>
+        <Column side="right" width={SIDE_R} ui={ui} top={phone ? PHONE_TOP : topH} bottom={GAP}>
           <div className="flex flex-col gap-2">
-            {compact ? null : <CornerButtons side="right" {...corner} />}
+            {compact || phone ? null : <CornerButtons side="right" {...corner} />}
             {compact ? null : (
               <DiceController state={state} view={view} onRoll={() => move({ t: 'roll' })} onEnd={() => move({ t: 'end' })} onTrade={() => openTrade('players')} onBank={() => openTrade('bank')} />
             )}
+            {phone ? <BuildButton open={drawer === 'build'} ready={view.build.some((b) => b.ok)} onClick={() => setDrawer((d) => (d === 'build' ? null : 'build'))} /> : null}
+            {phone && drawer !== 'build' ? null : (
             <BuildPanel
               view={view}
               state={state}
@@ -332,10 +391,10 @@ export function IsleTable({
               onPick={(what) => {
                 if (what === 'dev') move({ t: 'buy' });
                 else setMode(live.k === 'build' && live.what === what ? IDLE : { k: 'build', what });
-                if (compact && what !== 'dev') setDrawer(null);
+                if ((compact || phone) && what !== 'dev') setDrawer(null);
               }}
               onTrade={
-                compact
+                compact || phone
                   ? () => {
                       openTrade('players');
                       setDrawer(null);
@@ -343,7 +402,7 @@ export function IsleTable({
                   : undefined
               }
               onBank={
-                compact
+                compact || phone
                   ? () => {
                       openTrade('bank');
                       setDrawer(null);
@@ -351,16 +410,17 @@ export function IsleTable({
                   : undefined
               }
             />
+            )}
           </div>
         </Column>
       ) : null}
 
       {/* Bottom, between the columns: my resource cards and, apart, my development cards (the dice too on a narrow screen). */}
-      <div ref={dock} className="pointer-events-none absolute bottom-0 z-10 flex justify-center pb-2" style={{ left: sideL + GAP, right: sideR + GAP }}>
-        <div className="flex flex-wrap items-end justify-center gap-2.5" style={{ zoom: compact ? Math.max(0.55, screen.w / 1250) : ui }}>
+      <div ref={dock} className="pointer-events-none absolute bottom-0 z-10 flex justify-center pb-2" style={{ left: phone ? 104 : sideL + GAP, right: sideR + GAP }}>
+        <div className="flex flex-wrap items-end justify-center gap-2.5" style={{ zoom: phone ? ui : compact ? Math.max(0.55, screen.w / 1250) : ui }}>
           {compact ? <DiceController state={state} view={view} onRoll={() => move({ t: 'roll' })} onEnd={() => move({ t: 'end' })} /> : null}
           <ResourceHand view={view} picked={picked} onPick={(r) => setPicked((p) => ({ ...p, [r]: !p[r] }))} />
-          <DevelopmentCardHand view={view} onOpen={setDevOpen} />
+          {phone && !myView?.dev ? null : <DevelopmentCardHand view={view} onOpen={setDevOpen} />}
         </div>
       </div>
 
@@ -415,6 +475,8 @@ export function IsleTable({
         />
       ) : null}
       {view.over ? <Results state={state} view={view} onNewGame={onNewGame} onExit={onExit} /> : null}
+      {award ? <AwardDetail state={state} me={me} seats={view.seats} kind={award} onClose={() => setAward(null)} /> : null}
+      {upright && !anyway ? <RotateNotice onAnyway={() => setAnyway(true)} /> : null}
 
       <FlyCards state={state} me={me} toScreen={toScreen} seats={seatNames} />
       {perf && stats ? <PerfPanel s={stats} /> : null}
@@ -429,6 +491,7 @@ export function IsleTable({
           <span className="inline-block animate-[isle-shake_0.3s_ease-in-out]">{problem.text}</span>
         </div>
       ) : null}
+      </IslePhotos.Provider>
     </div>
   );
 }

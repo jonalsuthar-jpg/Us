@@ -74,10 +74,10 @@ function LabTable() {
     const q = new URLSearchParams(window.location.search);
     let s = newGame(
       [
-        { id: 'a', name: 'Asha', bot: false },
-        { id: 'b', name: 'Rohan', bot: false },
-        { id: 'x', name: 'Meera', bot: true },
-        { id: 'y', name: 'Kabir', bot: true },
+        { id: 'a', name: 'Asha', bot: false, face: 'guest-02' },
+        { id: 'b', name: 'Rohan', bot: false, face: 'guest-05' },
+        { id: 'bot:meera', name: 'Meera', bot: true, face: 'bot-meera' },
+        { id: 'bot:kabir', name: 'Kabir', bot: true, face: 'bot-kabir' },
       ],
       Number(q.get('seed') ?? 7),
     );

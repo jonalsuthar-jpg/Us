@@ -9,11 +9,13 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { getSupabase } from '@/lib/supabase/client';
 import { CAPTION, GoldButton, PARCHMENT, PlainButton } from '../kit';
-import { getGuest, setGuestName, soloGoing } from './guest';
+import { FacePicker } from './face-picker';
+import { getGuest, setGuestFace, setGuestName, soloGoing } from './guest';
 
 export function IsleHome() {
   const router = useRouter();
   const [name, setName] = useState('');
+  const [face, setFace] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [going, setGoing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -21,6 +23,7 @@ export function IsleHome() {
 
   useEffect(() => {
     setName(getGuest().name);
+    setFace(getGuest().face ?? null);
     setGoing(soloGoing());
   }, []);
 
@@ -65,6 +68,10 @@ export function IsleHome() {
           placeholder="What should the table call you?"
           className="mt-1 w-full rounded-[10px] border-2 border-[#8A5E36] bg-[#FFF9EA] px-3 py-2.5 text-[16px] text-[#3B2A1E] outline-none placeholder:text-[#A88A66] focus:border-[#C88E1E]"
         />
+
+        <div className="mt-4">
+          <FacePicker face={face} name={name} onPick={(f) => setFace(setGuestFace(f).face ?? null)} />
+        </div>
 
         <div className="mt-5 grid gap-3">
           <GoldButton

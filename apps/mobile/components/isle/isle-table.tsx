@@ -16,9 +16,11 @@ import {
   TOPOLOGY,
   tableView,
   tapBoard,
+  type AwardKind,
   type Dev,
   type Flight,
   type Hand,
+  type Inset,
   type IsleAction,
   type IsleBoardApi,
   type IsleNote,
@@ -40,6 +42,7 @@ import {
   ChevronLeft,
   Crown,
   Dice5,
+  Hammer,
   Hourglass,
   House,
   Landmark,
@@ -70,6 +73,7 @@ import { Confetti } from '../games/confetti';
 import { GradientView } from '../plan/art';
 import { Text } from '../ui/text';
 import { FlyStage, useAnchor, useBump, usePending } from './fly-cards';
+import { AwardDetail, HeldAwards, IslePhotos, Portrait, ReplyBubble, useBubbles, type Shown } from './portrait';
 
 /**
  * Isle's table on a phone, sideways: the board, the four seats down the
@@ -99,7 +103,14 @@ export interface IsleTableProps {
   music?: boolean;
   onToggleSound?: () => void;
   onToggleMusic?: () => void;
+  /** The two of us: our profile photos by profile id, for our portraits. */
+  photos?: Record<string, string | null>;
 }
+
+const NO_PHOTOS: Record<string, string | null> = {};
+/** The strip along the top (the others' chips) and the prompt under it. */
+const TOP_STRIP = 46;
+const PROMPT_H = 30;
 
 const INK = '#3B2A1E';
 const CREAM = '#FBEFD5';
@@ -125,6 +136,7 @@ export function IsleTable({
   music = true,
   onToggleSound,
   onToggleMusic,
+  photos = NO_PHOTOS,
 }: IsleTableProps) {
   const insets = useSafeAreaInsets();
   const [mode, setMode] = useState<Mode>(IDLE);
@@ -137,6 +149,10 @@ export function IsleTable({
   const [broken, setBroken] = useState<Error | null>(null);
   const [trading, setTrading] = useState<{ tab: 'players' | 'bank'; counter?: boolean } | null>(null);
   const [devOpen, setDevOpen] = useState<Dev | null>(null);
+  const [award, setAward] = useState<AwardKind | null>(null);
+  const [building, setBuilding] = useState(false);
+  const [handH, setHandH] = useState(110);
+  const bubbles = useBubbles(state);
   // A long press on the log button: the frame rate, draw calls and what's on the GPU, for chasing slowness on a phone.
   const [perf, setPerf] = useState(false);
   const [stats, setStats] = useState<IsleStats | null>(null);
@@ -265,8 +281,15 @@ export function IsleTable({
 
   const scale = Math.min(1, DPR[quality] / PixelRatio.get());
   const pad = { l: Math.max(insets.left, 12), r: Math.max(insets.right, 12), t: Math.max(insets.top, 8), b: Math.max(insets.bottom, 8) };
+  // In the canvas's own pixels (it's drawn smaller and scaled up).
+  const inset = useMemo<Inset>(
+    () => ({ left: pad.l * scale, right: pad.r * scale, top: (pad.t + TOP_STRIP) * scale, bottom: (pad.b + handH * 0.45) * scale }),
+    [pad.l, pad.r, pad.t, pad.b, handH, scale],
+  );
+  const myView = view.seats[me];
 
   return (
+    <IslePhotos.Provider value={photos}>
     <CardArt.Provider value={art?.cards ?? NO_ART}>
       <View className="flex-1 bg-[#140B06]" onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
         {size.w > 0 && !broken ? (
@@ -290,7 +313,7 @@ export function IsleTable({
                     the tile, which flickered through in blocks.
                   */}
                   <Canvas shadows={quality !== 'low'} camera={{ fov: 45, near: 1, far: 90 }} events={noEvents}>
-                    <IsleBoard state={state} marks={view.marks} quality={quality} onReady={onReady} hexArt={HEX_ART} />
+                    <IsleBoard state={state} marks={view.marks} quality={quality} onReady={onReady} hexArt={HEX_ART} inset={inset} />
                     {perf ? <IslePerf onStats={setStats} /> : null}
                   </Canvas>
                 </Catch>
@@ -301,9 +324,9 @@ export function IsleTable({
         {broken ? <Problem error={broken} onExit={onExit} /> : null}
 
         <FlyStage state={state} me={me} toScreen={toScreen} seats={seatNames} renderCard={flyingFace}>
-          {/* Top: leave, log, what's happening. */}
-          <View pointerEvents="box-none" style={{ position: 'absolute', top: pad.t, left: pad.l, right: pad.r }} className="flex-row items-start justify-between">
-            <View className="flex-row gap-2">
+          {/* Top: leave and log, the others as chips, then the view and sound; what's happening under it. */}
+          <View pointerEvents="box-none" style={{ position: 'absolute', top: pad.t, left: pad.l, right: pad.r, height: TOP_STRIP }} className="flex-row items-center gap-2">
+            <View className="flex-row gap-1.5">
               {onExit ? (
                 <RoundButton label="Leave the table" onPress={onExit}>
                   <ChevronLeft size={20} color={CREAM} />
@@ -312,6 +335,13 @@ export function IsleTable({
               <RoundButton label="Game log" onPress={() => setShowLog((v) => !v)} onLongPress={() => (tick(), setPerf((v) => !v), setStats(null))} active={showLog}>
                 <ScrollText size={18} color={CREAM} />
               </RoundButton>
+            </View>
+            <View pointerEvents="box-none" className="flex-1 flex-row justify-center gap-1.5">
+              {Array.from({ length: view.seats.length - 1 }, (_, i) => view.seats[(me + 1 + i) % view.seats.length]!).map((x) => (
+                <SeatChip key={x.seat} s={x} thinking={botThinking === x.seat} bubble={bubbles[x.seat]} onAward={setAward} />
+              ))}
+            </View>
+            <View className="flex-row gap-1.5">
               <RoundButton label={top ? 'Tilted view' : 'Top view'} onPress={() => setTop(api.current?.toggleTop() === 'top')} active={top}>
                 {top ? <Rotate3d size={18} color={CREAM} /> : <MapIcon size={18} color={CREAM} />}
               </RoundButton>
@@ -326,44 +356,54 @@ export function IsleTable({
                 </RoundButton>
               ) : null}
             </View>
-            <Prompt view={view} thinking={botThinking != null ? state.players[botThinking]!.name : null} />
-            <View style={{ width: 172 }} />
           </View>
-
-          <View pointerEvents="none" style={{ position: 'absolute', top: pad.t, right: pad.r, width: 172 }} className="gap-1.5">
-            {view.seats.map((s) => (
-              <SeatPanel key={s.seat} s={s} thinking={botThinking === s.seat} />
-            ))}
+          <View pointerEvents="none" style={{ position: 'absolute', top: pad.t + TOP_STRIP, left: 0, right: 0 }} className="items-center">
+            <Prompt view={view} thinking={botThinking != null ? state.players[botThinking]!.name : null} />
           </View>
 
           {showLog ? <Log state={state} me={me} top={pad.t + 48} left={pad.l} onClose={() => setShowLog(false)} /> : null}
 
-          {/* Bottom: build bar, hand, actions. */}
+          {/* Bottom: me on the left, my cards in the middle, the turn's actions and Build on the right. */}
           <View pointerEvents="box-none" style={{ position: 'absolute', bottom: pad.b, left: pad.l, right: pad.r }} className="flex-row items-end justify-between">
-            <BuildBar
-              view={view}
-              mode={live}
-              onPick={(what) => {
-                const b = view.build.find((x) => x.what === what)!;
-                if (!b.ok) return setProblem(b.why ?? 'Not now');
-                if (what === 'dev') move({ t: 'buy' });
-                else {
-                  tick();
-                  setMode(live.k === 'build' && live.what === what ? IDLE : { k: 'build', what });
-                }
-              }}
-            />
-            <HandRow view={view} onOpen={(card) => (tick(), setDevOpen(card))} />
-            <Actions
-              view={view}
-              trading={!!trading}
-              onRoll={() => move({ t: 'roll' })}
-              onEnd={() => move({ t: 'end' })}
-              onTrade={() => {
-                tick();
-                setTrading((t) => (t ? null : { tab: 'players' }));
-              }}
-            />
+            {myView ? <MeCorner s={myView} bubble={bubbles[me]} onAward={setAward} /> : <View />}
+            <View onLayout={(e) => setHandH(e.nativeEvent.layout.height)}>
+              <HandRow view={view} onOpen={(card) => (tick(), setDevOpen(card))} />
+            </View>
+            <View className="items-end gap-2">
+              {building ? (
+                <Animated.View entering={FadeInDown.duration(160)} exiting={FadeOut.duration(120)}>
+                  <BuildBar
+                    view={view}
+                    mode={live}
+                    onPick={(what) => {
+                      const b = view.build.find((x) => x.what === what)!;
+                      if (!b.ok) return setProblem(b.why ?? 'Not now');
+                      if (what === 'dev') move({ t: 'buy' });
+                      else {
+                        tick();
+                        setMode(live.k === 'build' && live.what === what ? IDLE : { k: 'build', what });
+                        setBuilding(false);
+                      }
+                    }}
+                  />
+                </Animated.View>
+              ) : null}
+              <View className="flex-row items-end gap-2">
+                <Medallion label={building ? 'Close building' : 'Build'} text={building ? 'Close' : 'Build'} onPress={() => (tick(), setBuilding((v) => !v))} active={building}>
+                  <Hammer size={17} color={view.build.some((b) => b.ok) ? GOLD : CREAM} />
+                </Medallion>
+                <Actions
+                  view={view}
+                  trading={!!trading}
+                  onRoll={() => move({ t: 'roll' })}
+                  onEnd={() => move({ t: 'end' })}
+                  onTrade={() => {
+                    tick();
+                    setTrading((t) => (t ? null : { tab: 'players' }));
+                  }}
+                />
+              </View>
+            </View>
           </View>
 
           {view.discard > 0 ? <DiscardPanel hand={view.hand} owed={view.discard} onDone={(cards) => move({ t: 'discard', cards })} /> : null}
@@ -404,7 +444,7 @@ export function IsleTable({
             />
           ) : null}
           {view.incoming && !trading?.counter ? (
-            <Incoming state={state} view={view} top={pad.t + 44} onAnswer={(yes) => move({ t: 'reply', yes })} onCounter={() => (tick(), setTrading({ tab: 'players', counter: true }))} />
+            <Incoming state={state} view={view} top={pad.t + TOP_STRIP + PROMPT_H} onAnswer={(yes) => move({ t: 'reply', yes })} onCounter={() => (tick(), setTrading({ tab: 'players', counter: true }))} />
           ) : null}
           {devOpen ? (
             <DevSheet
@@ -421,6 +461,7 @@ export function IsleTable({
             />
           ) : null}
           {view.over ? <Results state={state} view={view} onNewGame={onNewGame} onExit={onExit} /> : null}
+          {award ? <AwardDetail state={state} me={me} seats={view.seats} kind={award} onClose={() => setAward(null)} /> : null}
 
           {perf && stats ? (
             <View pointerEvents="none" style={{ position: 'absolute', top: pad.t + 48, left: pad.l, backgroundColor: 'rgba(0,0,0,0.75)', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5 }}>
@@ -438,10 +479,10 @@ export function IsleTable({
               </Text>
             </View>
           ) : null}
-          <Notes state={state} me={me} top={pad.t + 48} right={pad.r + 180} colors={view.seats.map((x) => x.color)} />
+          <Notes state={state} me={me} top={pad.t + TOP_STRIP + PROMPT_H} right={pad.r} colors={view.seats.map((x) => x.color)} />
 
           {problem ? (
-            <Animated.View entering={FadeIn} exiting={FadeOut} pointerEvents="none" style={{ position: 'absolute', top: pad.t + 50, alignSelf: 'center' }} className="rounded-full bg-[#2A1A10]/90 px-4 py-2">
+            <Animated.View entering={FadeIn} exiting={FadeOut} pointerEvents="none" style={{ position: 'absolute', top: pad.t + TOP_STRIP + PROMPT_H, alignSelf: 'center' }} className="rounded-full bg-[#2A1A10]/90 px-4 py-2">
               <Text className="font-sans-bold text-[13px]" style={{ color: CREAM }}>
                 {problem}
               </Text>
@@ -450,6 +491,7 @@ export function IsleTable({
         </FlyStage>
       </View>
     </CardArt.Provider>
+    </IslePhotos.Provider>
   );
 }
 
@@ -677,27 +719,18 @@ function Prompt({ view, thinking }: { view: TableView; thinking: string | null }
 
 // ---- Seats -----------------------------------------------------------------------------
 
-function SeatPanel({ s, thinking }: { s: SeatView; thinking: boolean }) {
+/** One of the others, as a chip along the top: portrait, name, cards, points and the bonuses they hold. */
+function SeatChip({ s, thinking, bubble, onAward }: { s: SeatView; thinking: boolean; bubble?: Shown; onAward: (k: AwardKind) => void }) {
   const at = useAnchor(`seat-${s.seat}`);
   const bump = useBump(`seat-${s.seat}`);
   return (
-    <Animated.View ref={at} collapsable={false} style={bump}>
-      <Wood radius={12} className="flex-row items-center gap-2 py-1.5 pl-1.5 pr-2" style={s.turn ? { borderColor: GOLD, borderWidth: 2, transform: [{ translateX: -4 }] } : undefined}>
-        {/* A medallion in their colour with a gold rim. */}
-        <View style={{ width: 30, height: 30, borderRadius: 15, overflow: 'hidden' }}>
-          <GradientView from="#F6DE9C" to="#8A6420" radius={15} className="flex-1 items-center justify-center">
-            <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: s.color }} className="items-center justify-center">
-              {s.bot ? (
-                <Bot size={14} color={s.color === '#EFE8D8' ? INK : '#fff'} />
-              ) : (
-                <Text className="font-sans-bold text-[13px]" style={{ color: s.color === '#EFE8D8' ? INK : '#fff' }}>
-                  {s.real.slice(0, 1).toUpperCase()}
-                </Text>
-              )}
-            </View>
-          </GradientView>
+    <Animated.View ref={at} collapsable={false} style={[{ flexShrink: 1, maxWidth: 176 }, bump]}>
+      <Wood radius={12} className="flex-row items-center gap-1.5 py-1 pl-1 pr-1.5" style={s.turn ? { borderColor: GOLD, borderWidth: 2 } : undefined}>
+        <View>
+          <Portrait s={s} size={28} glow={s.turn} />
+          <ReplyBubble b={bubble} />
         </View>
-        <View className="flex-1">
+        <View className="flex-shrink">
           <View className="flex-row items-center">
             <Text className="font-sans-bold text-[12px]" style={{ color: CREAM }} numberOfLines={1}>
               {s.name}
@@ -711,18 +744,43 @@ function SeatPanel({ s, thinking }: { s: SeatView; thinking: boolean }) {
             <Mini icon={<Route size={9} color={s.longest ? GOLD : CREAM} />} n={s.road} gold={s.longest} />
           </View>
         </View>
-        {/* Points on a gold-rimmed badge. */}
-        <View style={{ width: 28, height: 28, borderRadius: 6, overflow: 'hidden' }}>
-          <GradientView from="#F6DE9C" to="#9A6E22" radius={6} className="flex-1 items-center justify-center p-[2px]">
-            <View style={{ flex: 1, alignSelf: 'stretch', borderRadius: 4, backgroundColor: '#2E1C0E' }} className="items-center justify-center">
-              <Text className="font-sans-bold text-[15px]" style={{ color: '#F4D27A' }}>
-                {s.points}
-              </Text>
-            </View>
-          </GradientView>
+        <View>
+          <Points n={s.points} />
+          <HeldAwards s={s} w={12} onOpen={onAward} />
         </View>
       </Wood>
     </Animated.View>
+  );
+}
+
+/** Me, bottom left: my portrait, points and the bonuses I hold (and where my cards fly from and to). */
+function MeCorner({ s, bubble, onAward }: { s: SeatView; bubble?: Shown; onAward: (k: AwardKind) => void }) {
+  const at = useAnchor(`seat-${s.seat}`);
+  const bump = useBump(`seat-${s.seat}`);
+  return (
+    <Animated.View ref={at} collapsable={false} style={bump} className="flex-row items-end gap-1">
+      <View>
+        <Portrait s={s} size={44} glow={s.turn} />
+        <HeldAwards s={s} w={15} onOpen={onAward} />
+        <ReplyBubble b={bubble} />
+      </View>
+      <Points n={s.points} />
+    </Animated.View>
+  );
+}
+
+/** Points on a gold-rimmed badge. */
+function Points({ n }: { n: number }) {
+  return (
+    <View style={{ width: 28, height: 28, borderRadius: 6, overflow: 'hidden' }}>
+      <GradientView from="#F6DE9C" to="#9A6E22" radius={6} className="flex-1 items-center justify-center p-[2px]">
+        <View style={{ flex: 1, alignSelf: 'stretch', borderRadius: 4, backgroundColor: '#2E1C0E' }} className="items-center justify-center">
+          <Text className="font-sans-bold text-[15px]" style={{ color: '#F4D27A' }}>
+            {n}
+          </Text>
+        </View>
+      </GradientView>
+    </View>
   );
 }
 

@@ -54,6 +54,8 @@ export interface Player {
   got: number;
   /** A person who stepped away: a bot plays their seat until they're back. */
   away?: boolean;
+  /** Their portrait (faces.ts); none for the two of us, whose photos are shown. */
+  face?: string;
 }
 
 export interface Building {
@@ -186,6 +188,7 @@ export interface Seat {
   id: string;
   name: string;
   bot: boolean;
+  face?: string;
 }
 
 const LOG_KEEP = 40;
@@ -223,6 +226,7 @@ export function newGame(seats: Seat[], seed: number): IsleState {
       id: seat.id,
       name: seat.name,
       bot: seat.bot,
+      ...(seat.face ? { face: seat.face } : {}),
       hand: emptyHand(),
       dev: [],
       fresh: [],

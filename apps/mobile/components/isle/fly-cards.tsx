@@ -1,4 +1,5 @@
 import {
+  AWARD_INFO,
   awardsFor,
   AWARD_MS,
   flightsFor,
@@ -11,8 +12,9 @@ import {
 } from '@us/shared/isle';
 import { Route, Shield } from 'lucide-react-native';
 import { createContext, type ComponentRef, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { Image, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+import { AWARD_ART } from '@/lib/isle-faces';
 import { GradientView } from '../plan/art';
 import { Text } from '../ui/text';
 
@@ -328,10 +330,21 @@ function AwardCard({ a, size, seat, onDone }: { a: LiveAward; size: { w: number;
     return { opacity: on * 0.85, transform: [{ scale: 1.1 + 0.08 * Math.sin(k * 30) }] };
   });
   const Icon = a.what === 'longest' ? Route : Shield;
+  const painted = AWARD_ART[AWARD_INFO[a.what].art];
   return (
     <View pointerEvents="none" style={{ position: 'absolute', left: cx - AWARD_W / 2, top: cy - AWARD_H / 2, width: AWARD_W, height: AWARD_H }}>
       <Animated.View style={[{ position: 'absolute', left: -60, top: -40, width: AWARD_W + 120, height: AWARD_H + 80, borderRadius: 200, backgroundColor: 'rgba(255,214,110,0.35)' }, halo]} />
       <Animated.View style={[{ width: AWARD_W, height: AWARD_H, borderRadius: 14, borderWidth: 3, borderColor: '#FFF1C4', overflow: 'hidden', shadowColor: '#000', shadowOpacity: 0.6, shadowRadius: 12, elevation: 12 }, card]}>
+        {painted != null ? (
+          <View style={{ flex: 1 }}>
+            <Image source={painted} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+            <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.55)', paddingVertical: 3 }}>
+              <Text className="text-center font-sans-bold text-[11px]" style={{ color: '#F4D27A' }} numberOfLines={1}>
+                {seat?.name ?? ''}
+              </Text>
+            </View>
+          </View>
+        ) : (
         <GradientView from="#F8D978" to="#B07A1C" radius={12} className="flex-1 p-1.5">
           <View style={{ flex: 1, borderRadius: 9, borderWidth: 1, borderColor: 'rgba(255,241,196,0.6)' }} className="items-center justify-between overflow-hidden bg-[#3A2312] py-3">
             <Text className="font-sans-bold text-[10px] uppercase" style={{ color: '#F4D27A', letterSpacing: 1.5 }}>
@@ -350,6 +363,7 @@ function AwardCard({ a, size, seat, onDone }: { a: LiveAward; size: { w: number;
             </View>
           </View>
         </GradientView>
+        )}
         <Animated.View style={[{ position: 'absolute', top: -40, bottom: -40, width: 28, backgroundColor: '#FFFFFF' }, glint]} />
       </Animated.View>
     </View>

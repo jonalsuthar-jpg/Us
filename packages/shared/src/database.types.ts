@@ -768,8 +768,8 @@ export type Database = {
       set_house_item: { Args: { p_key: string; p_state: Json | null; p_version: number }; Returns: number };
       start_isle: { Args: { p_state: Json; p_solo?: boolean }; Returns: string };
       save_isle: { Args: { p_id: string; p_state: Json }; Returns: number };
-      create_isle_room: { Args: { p_name: string; p_pid: string; p_key: string }; Returns: Json };
-      join_isle_room: { Args: { p_code: string; p_name: string; p_pid: string; p_key: string }; Returns: Json };
+      create_isle_room: { Args: { p_name: string; p_pid: string; p_key: string; p_face?: string | null }; Returns: Json };
+      join_isle_room: { Args: { p_code: string; p_name: string; p_pid: string; p_key: string; p_face?: string | null }; Returns: Json };
       get_isle_room: { Args: { p_code: string }; Returns: Json };
       start_isle_room: { Args: { p_code: string; p_pid: string; p_key: string; p_state: Json }; Returns: string };
       save_isle_room: { Args: { p_code: string; p_pid: string; p_key: string; p_game: string; p_state: Json }; Returns: number };
