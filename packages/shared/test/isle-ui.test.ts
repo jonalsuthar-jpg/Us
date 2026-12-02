@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { apply, emptyHand, hardMove, IDLE, logLines, newGame, notesFor, settleMode, tableView, tapBoard, TOPOLOGY, waitingOn, type IsleState } from '../src/isle';
+import { apply, canBuildNow, emptyHand, hardMove, IDLE, logLines, newGame, notesFor, settleMode, tableView, tapBoard, TOPOLOGY, waitingOn, type IsleState } from '../src/isle';
 
 const SEATS = [
   { id: 'a', name: 'Asha', bot: false },
@@ -120,3 +120,31 @@ describe('isle screen', () => {
     expect(tableView(moved, me).prompt).toBe('Robber moved: build, trade, or end your turn');
   });
 });
+
+describe('isle build tray', () => {
+  // My turn after the roll, with nothing on offer.
+  const mainTurn = () => played(5, (s) => s.phase === 'main' && !s.offer && s.players[s.turn]!.id === 'a');
+  const rich = (s: IsleState, p: number): IsleState => {
+    const t = structuredClone(s);
+    t.players[p]!.hand = { wood: 4, brick: 4, wool: 4, grain: 4, ore: 4 };
+    return t;
+  };
+
+  it('shows on my turn after the roll when I have the cards', () => {
+    const s = mainTurn();
+    const me = s.turn;
+    expect(canBuildNow(tableView(rich(s, me), me))).toBe(true);
+    const poor = structuredClone(s);
+    poor.players[me]!.hand = emptyHand();
+    expect(canBuildNow(tableView(poor, me))).toBe(false);
+  });
+
+  it("not on someone else's turn, before rolling, or while a trade is open", () => {
+    const s = rich(mainTurn(), mainTurn().turn);
+    const me = s.turn;
+    expect(canBuildNow(tableView(s, (me + 1) % 4))).toBe(false);
+    expect(canBuildNow(tableView({ ...s, phase: 'roll' }, me))).toBe(false);
+    expect(canBuildNow(tableView({ ...s, offer: { from: me, give: { wood: 1 }, want: { ore: 1 }, replies: [null, null, null, null] } }, me))).toBe(false);
+  });
+});
+

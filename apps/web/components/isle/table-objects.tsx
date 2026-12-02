@@ -401,3 +401,113 @@ export function HandStrip({
     </div>
   );
 }
+
+// ---- What I can build now -----------------------------------------------------------------
+
+/** A piece, drawn in my colour: a road plank, a town, a city, or the back of a development card. */
+export function PieceIcon({ what, color, size = 40 }: { what: BuildOption['what']; color: string; size?: number }) {
+  const edge = 'rgba(0,0,0,0.55)';
+  const shine = 'rgba(255,255,255,0.35)';
+  return (
+    <svg viewBox="0 0 40 40" width={size} height={size} aria-hidden className="drop-shadow-[0_3px_3px_rgba(0,0,0,0.55)]">
+      {what === 'road' ? (
+        <g transform="rotate(-28 20 20)">
+          <rect x="4" y="15" width="32" height="10" rx="2.5" fill={color} stroke={edge} strokeWidth="1.5" />
+          <rect x="6" y="16.5" width="28" height="2.5" rx="1" fill={shine} />
+        </g>
+      ) : what === 'settle' ? (
+        <g>
+          <path d="M8 19 20 8l12 11v14H8z" fill={color} stroke={edge} strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M10 19 20 10l10 9" fill="none" stroke={shine} strokeWidth="2" />
+          <rect x="17" y="25" width="6" height="8" rx="1" fill={edge} />
+        </g>
+      ) : what === 'city' ? (
+        <g>
+          <path d="M4 33V19l8-7 8 7v14z" fill={color} stroke={edge} strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M19 33V10h3V7h3v3h3V7h3v3h3v23z" fill={color} stroke={edge} strokeWidth="1.5" strokeLinejoin="round" />
+          <rect x="24" y="22" width="5" height="11" rx="1" fill={edge} />
+          <path d="M6 19l6-5 6 5" fill="none" stroke={shine} strokeWidth="2" />
+        </g>
+      ) : (
+        <g>
+          <rect x="10" y="5" width="20" height="30" rx="3" fill="#5A3A20" stroke="#C99A42" strokeWidth="2" />
+          <path d="M20 12l6 3.5v7L20 26l-6-3.5v-7z" fill="none" stroke="#E8B84A" strokeWidth="1.6" />
+        </g>
+      )}
+    </svg>
+  );
+}
+
+const TRAY_NAME = { road: 'Road', settle: 'Town', city: 'City', dev: 'Card' } as const;
+/** Biggest first, as they'd be worth most. */
+const TRAY_ORDER: BuildOption['what'][] = ['city', 'settle', 'road', 'dev'];
+
+/**
+ * On my turn, what I can build right now, as big buttons in my colour that
+ * slide in beside the turn's buttons. Tapping one starts building it (the
+ * board lights where it can go; tap again to stop); a card is bought at once.
+ * It can be folded away to a small tab for the rest of the turn.
+ */
+export function BuildTray({
+  view,
+  mode,
+  color,
+  folded,
+  onFold,
+  onPick,
+}: {
+  view: TableView;
+  mode: Mode;
+  color: string;
+  folded: boolean;
+  onFold: (folded: boolean) => void;
+  onPick: (what: BuildOption['what']) => void;
+}) {
+  const can = TRAY_ORDER.map((w) => view.build.find((b) => b.what === w)!).filter((b) => b.ok || (mode.k === 'build' && mode.what === b.what));
+  if (!can.length) return null;
+  if (folded) {
+    return (
+      <button
+        type="button"
+        onClick={() => onFold(false)}
+        className={cn('pointer-events-auto flex items-center gap-1.5 rounded-l-[12px] rounded-r-[6px] py-2 pl-3 pr-2.5 font-serif text-[14px] font-bold text-[#F6CF62] animate-[isle-tray-in_0.25s_ease-out]', WOOD)}
+      >
+        <House size={15} /> Build · {can.length}
+      </button>
+    );
+  }
+  return (
+    <div className={cn('pointer-events-auto relative flex flex-col gap-1.5 rounded-[16px] p-2 pt-6 animate-[isle-tray-in_0.35s_cubic-bezier(.2,.9,.3,1.2)]', WOOD)}>
+      <span className="absolute left-2.5 top-1.5 font-serif text-[11px] font-bold uppercase tracking-[0.16em] text-[#E8B84A]/90">You can build</span>
+      <button type="button" onClick={() => onFold(true)} aria-label="Fold the build tray" className="absolute right-1.5 top-1 rounded-full px-1.5 text-[16px] leading-none text-[#FBEFD5]/60 hover:text-[#FBEFD5]">
+        ×
+      </button>
+      {can.map((b) => {
+        const on = mode.k === 'build' && mode.what === b.what;
+        return (
+          <button
+            key={b.what}
+            type="button"
+            onClick={() => onPick(b.what)}
+            title={on ? 'Tap again to stop' : b.what === 'dev' ? 'Buy a development card' : `Build a ${TRAY_NAME[b.what].toLowerCase()}`}
+            className={cn(
+              'flex w-[188px] items-center gap-2 rounded-[12px] border-2 px-2 py-1.5 text-left transition active:scale-[0.97]',
+              on
+                ? 'border-[#FFF3CF] bg-gradient-to-b from-[#FCE39A] to-[#C88E1E] text-[#3B2A1E]'
+                : 'border-[#E8B84A]/60 bg-black/25 text-[#FBEFD5] shadow-[0_0_14px_-3px_rgba(232,184,74,0.8)] hover:bg-black/10',
+            )}
+          >
+            <PieceIcon what={b.what} color={color} size={40} />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-baseline justify-between gap-2">
+                <span className="font-serif text-[16px] font-bold leading-tight">{on ? 'Choose a spot' : TRAY_NAME[b.what]}</span>
+                {on ? null : <span className="shrink-0 text-[10px] text-[#FBEFD5]/60">{b.left} left</span>}
+              </span>
+              {on ? <span className="block text-[10.5px] font-semibold">tap again to stop</span> : <span className="mt-0.5 flex"><CostChips cost={b.cost} /></span>}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}

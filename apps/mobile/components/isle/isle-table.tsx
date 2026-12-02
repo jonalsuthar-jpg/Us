@@ -4,6 +4,7 @@ import {
   DEV_INFO,
   IDLE,
   BANNER_MS,
+  canBuildNow,
   cuesFor,
   notesFor,
   IsleBoard,
@@ -66,7 +67,7 @@ import {
 import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Image, PixelRatio, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { FadeIn, FadeInDown, FadeOut, SlideInDown, SlideOutDown, ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown, FadeInRight, FadeOut, FadeOutRight, SlideInDown, SlideOutDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { HEX_ART, useIsleArt } from '@/lib/isle-art';
@@ -292,6 +293,16 @@ export function IsleTable({
   const below = pad.t + BANNER_H + PROMPT_H;
   // The banners in turn order, starting with me.
   const order = Array.from({ length: view.seats.length }, (_, i) => view.seats[(Math.max(0, me) + i) % view.seats.length]!);
+  // What I can build now, on my turn: the tray slides in (with a nudge, once a turn), unless folded for this turn.
+  const buildable = canBuildNow(view) || live.k === 'build';
+  const [foldedOn, setFoldedOn] = useState<number | null>(null);
+  const trayFelt = useRef(-1);
+  useEffect(() => {
+    if (!canBuildNow(view) || trayFelt.current === state.turnNo) return;
+    trayFelt.current = state.turnNo;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    sound?.play('card', 0.45);
+  }, [view, state.turnNo, sound]);
   const pickBuild = (what: 'road' | 'settle' | 'city' | 'dev') => {
     const b = view.build.find((x) => x.what === what)!;
     if (!b.ok) return setProblem(b.why ?? 'Not now');
@@ -388,9 +399,12 @@ export function IsleTable({
           </View>
           {/* Bottom right: the dice on the table, and the two big buttons. */}
           <View pointerEvents="box-none" style={{ position: 'absolute', bottom: pad.b, right: pad.r }} className="items-end gap-2">
-            <View className="mr-6">
+            {/* What I can build now, on my turn. */}
+            {buildable ? (
+              <BuildTray view={view} mode={live} color={myView?.color ?? GOLD} folded={foldedOn === state.turnNo} onFold={(f) => (tick(), setFoldedOn(f ? state.turnNo : null))} onPick={pickBuild} />
+            ) : null}
+            <View className="flex-row items-end gap-3">
               <TableDice state={state} />
-            </View>
             <View className="flex-row gap-2">
               <BigButton label="Trade" onPress={() => (tick(), setTrading((t) => (t ? null : { tab: 'players' })))} disabled={!view.canTrade} active={!!trading}>
                 <ArrowLeftRight size={22} color={CREAM} />
@@ -404,6 +418,7 @@ export function IsleTable({
                   <Hourglass size={22} color={view.canEnd ? '#fff' : CREAM} />
                 </BigButton>
               )}
+            </View>
             </View>
           </View>
 
@@ -918,6 +933,131 @@ function TableDice({ state }: { state: IsleState }) {
         {rolling ? 'Rolling…' : total ? (total === 7 ? '7: the robber!' : `Rolled ${total}`) : ' '}
       </Text>
     </View>
+  );
+}
+
+/** A piece, drawn in my colour: a road plank, a town, a city, or the back of a development card. */
+function PieceIcon({ what, color, size = 30 }: { what: 'road' | 'settle' | 'city' | 'dev'; color: string; size?: number }) {
+  const edge = 'rgba(0,0,0,0.55)';
+  const shine = 'rgba(255,255,255,0.35)';
+  return (
+    <Svg viewBox="0 0 40 40" width={size} height={size}>
+      {what === 'road' ? (
+        <>
+          <Path d="M5.6 29.3 33.8 14.3l2.6 4.9L8.2 34.2z" fill={color} stroke={edge} strokeWidth={1.5} strokeLinejoin="round" />
+          <Path d="M8 29.6 33 16.3" stroke={shine} strokeWidth={2} />
+        </>
+      ) : what === 'settle' ? (
+        <>
+          <Path d="M8 19 20 8l12 11v14H8z" fill={color} stroke={edge} strokeWidth={1.5} strokeLinejoin="round" />
+          <Path d="M10 19 20 10l10 9" fill="none" stroke={shine} strokeWidth={2} />
+          <Path d="M17 33v-8h6v8z" fill={edge} />
+        </>
+      ) : what === 'city' ? (
+        <>
+          <Path d="M4 33V19l8-7 8 7v14z" fill={color} stroke={edge} strokeWidth={1.5} strokeLinejoin="round" />
+          <Path d="M19 33V10h3V7h3v3h3V7h3v3h3v23z" fill={color} stroke={edge} strokeWidth={1.5} strokeLinejoin="round" />
+          <Path d="M24 33V22h5v11z" fill={edge} />
+          <Path d="M6 19l6-5 6 5" fill="none" stroke={shine} strokeWidth={2} />
+        </>
+      ) : (
+        <>
+          <Path d="M13 5h14a3 3 0 0 1 3 3v24a3 3 0 0 1-3 3H13a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z" fill="#5A3A20" stroke="#C99A42" strokeWidth={2} />
+          <Path d="M20 12l6 3.5v7L20 26l-6-3.5v-7z" fill="none" stroke={GOLD} strokeWidth={1.6} />
+        </>
+      )}
+    </Svg>
+  );
+}
+
+const TRAY_NAME = { road: 'Road', settle: 'Town', city: 'City', dev: 'Card' } as const;
+const TRAY_ORDER = ['city', 'settle', 'road', 'dev'] as const;
+
+/**
+ * On my turn, what I can build right now, as big buttons in my colour beside
+ * the turn's buttons. Tapping one starts building it (the board lights where
+ * it can go; tap again to stop); a card is bought at once. It folds away to a
+ * small tab for the rest of the turn.
+ */
+function BuildTray({
+  view,
+  mode,
+  color,
+  folded,
+  onFold,
+  onPick,
+}: {
+  view: TableView;
+  mode: Mode;
+  color: string;
+  folded: boolean;
+  onFold: (folded: boolean) => void;
+  onPick: (what: 'road' | 'settle' | 'city' | 'dev') => void;
+}) {
+  const can = TRAY_ORDER.map((w) => view.build.find((b) => b.what === w)!).filter((b) => b.ok || (mode.k === 'build' && mode.what === b.what));
+  if (!can.length) return null;
+  if (folded) {
+    return (
+      <Pressable accessibilityRole="button" accessibilityLabel="Show what I can build" onPress={() => onFold(false)}>
+        <Wood radius={10} className="flex-row items-center gap-1 px-2.5 py-1.5">
+          <House size={13} color={GOLD} />
+          <Text className="font-sans-bold text-[11px]" style={{ color: '#F6CF62' }}>
+            Build · {can.length}
+          </Text>
+        </Wood>
+      </Pressable>
+    );
+  }
+  return (
+    <Animated.View entering={FadeInRight.springify().damping(16)} exiting={FadeOutRight.duration(160)}>
+      <Wood radius={12} className="gap-1 p-1.5 pt-1">
+        <View className="flex-row items-center justify-between px-0.5">
+          <Text className="font-sans-bold text-[8.5px] uppercase" style={{ color: 'rgba(232,184,74,0.9)', letterSpacing: 1.2 }}>
+            You can build
+          </Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Fold the build tray" onPress={() => onFold(true)} hitSlop={10}>
+            <X size={12} color="rgba(251,239,213,0.6)" />
+          </Pressable>
+        </View>
+        {can.map((b) => {
+          const on = mode.k === 'build' && mode.what === b.what;
+          return (
+            <Pressable
+              key={b.what}
+              accessibilityRole="button"
+              accessibilityLabel={on ? 'Stop building' : b.what === 'dev' ? 'Buy a development card' : `Build a ${TRAY_NAME[b.what].toLowerCase()}`}
+              onPress={() => onPick(b.what)}
+              style={({ pressed }) => [
+                { width: 150, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 9, borderWidth: 1.5, paddingHorizontal: 5, paddingVertical: 3 },
+                on ? { backgroundColor: '#F6CF62', borderColor: '#FFF3CF' } : { backgroundColor: 'rgba(0,0,0,0.25)', borderColor: 'rgba(232,184,74,0.6)' },
+                pressed && { transform: [{ scale: 0.96 }] },
+              ]}
+            >
+              <PieceIcon what={b.what} color={color} />
+              <View className="flex-1">
+                <View className="flex-row items-baseline justify-between">
+                  <Text className="font-sans-bold text-[12px]" style={{ color: on ? INK : CREAM }}>
+                    {on ? 'Choose a spot' : TRAY_NAME[b.what]}
+                  </Text>
+                  {on ? null : (
+                    <Text className="text-[8.5px]" style={{ color: 'rgba(251,239,213,0.6)' }}>
+                      {b.left} left
+                    </Text>
+                  )}
+                </View>
+                {on ? (
+                  <Text className="text-[8.5px]" style={{ color: INK }}>
+                    tap again to stop
+                  </Text>
+                ) : (
+                  <Cost cost={b.cost} size={8} />
+                )}
+              </View>
+            </Pressable>
+          );
+        })}
+      </Wood>
+    </Animated.View>
   );
 }
 

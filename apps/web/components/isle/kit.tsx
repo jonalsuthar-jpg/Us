@@ -352,6 +352,7 @@ export function IsleKeyframes() {
       @keyframes isle-glow { 0%,100% { box-shadow: 0 0 0 0 rgba(246,207,98,0), 0 10px 20px -8px rgba(0,0,0,0.7) } 50% { box-shadow: 0 0 0 10px rgba(246,207,98,0.32), 0 10px 20px -8px rgba(0,0,0,0.7) } }
       @keyframes isle-banner { 0% { opacity: 0; transform: translate(-50%, -16px) scale(0.96) } 12% { opacity: 1; transform: translate(-50%, 0) scale(1) } 85% { opacity: 1; transform: translate(-50%, 0) } 100% { opacity: 0; transform: translate(-50%, -8px) } }
       @keyframes isle-toast { 0% { opacity: 0; transform: translateX(24px) } 8% { opacity: 1; transform: none } 88% { opacity: 1 } 100% { opacity: 0; transform: translateY(-6px) } }
+      @keyframes isle-tray-in { from { opacity: 0; transform: translateX(40px) } to { opacity: 1; transform: none } }
       @keyframes isle-bob { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-4px) } }
       @keyframes isle-tumble { 0% { transform: translate(-60px, -40px) rotate(-200deg) } 55% { transform: translate(0, -18px) rotate(40deg) } 75% { transform: translate(0, 0) rotate(-8deg) } 88% { transform: translate(0, -5px) rotate(3deg) } 100% { transform: none } }
       @keyframes isle-confetti { 0% { transform: translate(0, -20px) rotate(0deg); opacity: 1 } 85% { opacity: 1 } 100% { transform: translate(var(--dx), 105vh) rotate(var(--spin)); opacity: 0 } }

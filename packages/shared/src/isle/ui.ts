@@ -513,3 +513,6 @@ export function replyBubbles(prev: IsleState | null, next: IsleState): Bubble[] 
   });
   return out;
 }
+
+/** Something I can build right now (my turn after the roll, no trade open, the cards and a spot for it): the build tray shows. */
+export const canBuildNow = (view: Pick<TableView, 'build'>): boolean => view.build.some((b) => b.ok);

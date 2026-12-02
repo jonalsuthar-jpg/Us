@@ -23,6 +23,7 @@
 import { Canvas } from '@react-three/fiber';
 import type { Quality } from '@us/shared/house';
 import {
+  canBuildNow,
   cuesFor,
   GOAL,
   hexArtAt,
@@ -56,7 +57,7 @@ import { AwardDetail } from './awards';
 import { useBubbles } from './bubbles';
 import { IsleKeyframes, IslePhotos } from './kit';
 import { RotateNotice, usePhone } from './phone-table';
-import { BuildCard, DevDeck, HandStrip, PlayerBanner, SideRail, TableDice, TablePrompt, TurnButtons } from './table-objects';
+import { BuildCard, BuildTray, DevDeck, HandStrip, PlayerBanner, SideRail, TableDice, TablePrompt, TurnButtons } from './table-objects';
 import { DiscardPanel, Log, Results, StealPanel } from './panels';
 import { PlayerPanel } from './table-parts';
 import { AnsweredOffer, IncomingOffer, TradePanel, type TradeTab } from './trade';
@@ -270,6 +271,15 @@ export function IsleTable({
   // The banners in turn order, starting with me.
   const n = view.seats.length;
   const order = Array.from({ length: n }, (_, i) => view.seats[(Math.max(0, me) + i) % n]!);
+  // What I can build now, on my turn: the tray slides in (with a soft sound, once a turn), unless folded for this turn.
+  const buildable = canBuildNow(view) || live.k === 'build';
+  const [foldedOn, setFoldedOn] = useState<number | null>(null);
+  const trayHeard = useRef(-1);
+  useEffect(() => {
+    if (!canBuildNow(view) || trayHeard.current === state.turnNo) return;
+    trayHeard.current = state.turnNo;
+    sound?.play('card', 0.45);
+  }, [view, state.turnNo, sound]);
   const pickBuild = (what: BuildOption['what']) => {
     if (what === 'dev') move({ t: 'buy' });
     else setMode(live.k === 'build' && live.what === what ? IDLE : { k: 'build', what });
@@ -320,7 +330,7 @@ export function IsleTable({
         ) : null}
       </div>
       {players ? (
-        <div className="absolute z-20" style={{ top: bannersH, left: railW + GAP, zoom: ui }}>
+        <div className="absolute z-20" style={{ top: bannersH / ui, left: (railW + GAP) / ui, zoom: ui }}>
           <div className="w-[228px]">
             <PlayerPanel seats={view.seats} thinking={botThinking} goal={GOAL} state={state} bubbles={bubbles} onAward={setAward} />
           </div>
@@ -328,7 +338,8 @@ export function IsleTable({
       ) : null}
 
       {/* Down the left: a slim rail of round buttons. */}
-      <div className="absolute left-0 z-10" style={{ top: bannersH + 6, paddingLeft: 12 * ui, zoom: side }}>
+      {/* (zoom scales an element's own offsets too: they're given here in its unzoomed pixels.) */}
+      <div className="absolute left-0 z-10" style={{ top: (bannersH + 16 * ui) / side, paddingLeft: 12, zoom: side }}>
         <SideRail
           top={top}
           muted={muted}
@@ -344,7 +355,7 @@ export function IsleTable({
       </div>
 
       {/* On the table, bottom left: the build costs card and the development deck. */}
-      <div className="pointer-events-none absolute bottom-0 left-0 z-10 flex items-end gap-5" style={{ paddingLeft: 20 * ui, paddingBottom: 18 * ui, zoom: side }}>
+      <div className="pointer-events-none absolute bottom-0 left-0 z-10 flex items-end gap-5" style={{ paddingLeft: 20, paddingBottom: 18, zoom: side }}>
         <BuildCard view={view} mode={live} onPick={pickBuild} />
         <div className="mb-4">
           <DevDeck view={view} onBuy={() => move({ t: 'buy' })} />
@@ -356,12 +367,15 @@ export function IsleTable({
         <HandStrip view={view} color={myView?.color ?? '#E8B84A'} picked={picked} onPick={(r) => setPicked((p) => ({ ...p, [r]: !p[r] }))} onOpenDev={setDevOpen} />
       </div>
 
-      {/* Bottom right: the dice on the table, and the two big buttons. */}
-      <div className="pointer-events-none absolute bottom-0 right-0 z-10 flex flex-col items-end gap-3" style={{ paddingRight: 18 * ui, paddingBottom: 16 * ui, zoom: ui }}>
-        <div className="mr-8">
+      {/* Bottom right: what I can build now (on my turn), then the dice on the table beside the two big buttons. */}
+      <div className="pointer-events-none absolute bottom-0 right-0 z-10 flex flex-col items-end gap-3" style={{ paddingRight: 18, paddingBottom: 16, zoom: ui }}>
+        {buildable ? (
+          <BuildTray view={view} mode={live} color={myView?.color ?? '#E8B84A'} folded={foldedOn === state.turnNo} onFold={(f) => setFoldedOn(f ? state.turnNo : null)} onPick={pickBuild} />
+        ) : null}
+        <div className="flex items-end gap-4">
           <TableDice state={state} />
+          <TurnButtons view={view} trading={!!trading} onTrade={() => openTrade('players')} onRoll={() => move({ t: 'roll' })} onEnd={() => move({ t: 'end' })} />
         </div>
-        <TurnButtons view={view} trading={!!trading} onTrade={() => openTrade('players')} onRoll={() => move({ t: 'roll' })} onEnd={() => move({ t: 'end' })} />
       </div>
 
       {showLog ? <Log state={state} me={me} colors={colors} onClose={() => setShowLog(false)} /> : null}
