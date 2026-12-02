@@ -14,3 +14,4 @@ export * from './flights';
 export { AWARD_MS, BANNER_MS, FLIGHT_GAP_MS, FLIGHT_MS } from './timing';
 export * from '../api/isle-room';
 export * from './faces';
+export * from './use-dice';

@@ -274,24 +274,28 @@ type PortraitSeat = Pick<SeatView, 'color' | 'bot' | 'real'> & Partial<Pick<Seat
  * colour and a gold rim. It glows when asked (whose turn); a seat a bot plays for
  * someone away wears a small robot.
  */
-export function Portrait({ s, size = 40, glow }: { s: PortraitSeat; size?: number; glow?: boolean }) {
+export function Portrait({ s, size = 40, glow, shape = 'round' }: { s: PortraitSeat; size?: number; glow?: boolean; shape?: 'round' | 'square' }) {
   const photos = useContext(IslePhotos);
   const [broken, setBroken] = useState(false);
   const src = broken ? null : (faceUrl('/isle/faces', s.face) ?? (s.id ? photos[s.id] : null) ?? null);
   const ring = Math.max(2, Math.round(size * 0.07));
   const on = !!glow;
+  // Round, or a rounded square (the banners across the top).
+  const r = shape === 'round' ? '9999px' : `${Math.round(size * 0.16)}px`;
   return (
     <span className="relative inline-flex shrink-0">
       <span
         className={cn(
-          'rounded-full bg-gradient-to-b from-[#F6DE9C] via-[#C99A42] to-[#8A6420] p-[2px] shadow-[0_3px_6px_rgba(0,0,0,0.5)] transition-shadow duration-500',
+          'block bg-gradient-to-b from-[#F6DE9C] via-[#C99A42] to-[#8A6420] p-[2px] shadow-[0_3px_6px_rgba(0,0,0,0.5)] transition-shadow duration-500',
           on && 'animate-[isle-ring_1.8s_ease-in-out_infinite]',
         )}
+        style={{ borderRadius: r }}
       >
-        <span className="block rounded-full" style={{ padding: ring, background: s.color }}>
+        <span className="block" style={{ padding: ring, background: s.color, borderRadius: r }}>
           <span
-            className="flex items-center justify-center overflow-hidden rounded-full font-serif font-bold shadow-[inset_0_2px_3px_rgba(255,255,255,0.35),inset_0_-3px_5px_rgba(0,0,0,0.3)]"
+            className="flex items-center justify-center overflow-hidden font-serif font-bold shadow-[inset_0_2px_3px_rgba(255,255,255,0.35),inset_0_-3px_5px_rgba(0,0,0,0.3)]"
             style={{
+              borderRadius: r,
               width: size,
               height: size,
               fontSize: size * 0.42,
@@ -348,6 +352,7 @@ export function IsleKeyframes() {
       @keyframes isle-glow { 0%,100% { box-shadow: 0 0 0 0 rgba(246,207,98,0), 0 10px 20px -8px rgba(0,0,0,0.7) } 50% { box-shadow: 0 0 0 10px rgba(246,207,98,0.32), 0 10px 20px -8px rgba(0,0,0,0.7) } }
       @keyframes isle-banner { 0% { opacity: 0; transform: translate(-50%, -16px) scale(0.96) } 12% { opacity: 1; transform: translate(-50%, 0) scale(1) } 85% { opacity: 1; transform: translate(-50%, 0) } 100% { opacity: 0; transform: translate(-50%, -8px) } }
       @keyframes isle-toast { 0% { opacity: 0; transform: translateX(24px) } 8% { opacity: 1; transform: none } 88% { opacity: 1 } 100% { opacity: 0; transform: translateY(-6px) } }
+      @keyframes isle-bob { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-4px) } }
       @keyframes isle-tumble { 0% { transform: translate(-60px, -40px) rotate(-200deg) } 55% { transform: translate(0, -18px) rotate(40deg) } 75% { transform: translate(0, 0) rotate(-8deg) } 88% { transform: translate(0, -5px) rotate(3deg) } 100% { transform: none } }
       @keyframes isle-confetti { 0% { transform: translate(0, -20px) rotate(0deg); opacity: 1 } 85% { opacity: 1 } 100% { transform: translate(var(--dx), 105vh) rotate(var(--spin)); opacity: 0 } }
       @keyframes isle-shake { 0%,100% { transform: none } 25% { transform: translateX(-4px) } 75% { transform: translateX(4px) } }

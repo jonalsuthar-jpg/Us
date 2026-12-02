@@ -29,7 +29,7 @@ export const IslePhotos = createContext<Record<string, string | null>>({});
 
 type PortraitSeat = Pick<SeatView, 'color' | 'bot' | 'real'> & Partial<Pick<SeatView, 'id' | 'face' | 'away'>>;
 
-export function Portrait({ s, size = 34, glow }: { s: PortraitSeat; size?: number; glow?: boolean }) {
+export function Portrait({ s, size = 34, glow, shape = 'round' }: { s: PortraitSeat; size?: number; glow?: boolean; shape?: 'round' | 'square' }) {
   const photos = useContext(IslePhotos);
   const [broken, setBroken] = useState(false);
   const painted = s.face ? FACE_ART[s.face] : undefined;
@@ -37,6 +37,8 @@ export function Portrait({ s, size = 34, glow }: { s: PortraitSeat; size?: numbe
   const source = broken ? null : painted != null ? painted : photo ? { uri: photo } : null;
   const ring = Math.max(2, Math.round(size * 0.07));
   const outer = size + ring * 2 + 4;
+  // Round, or a rounded square (the banners along the top).
+  const radius = (d: number) => (shape === 'round' ? d / 2 : Math.max(3, d * 0.16));
   const ink = s.color === '#EFE8D8' ? INK : '#fff';
   return (
     <View style={{ width: outer, height: outer }}>
@@ -44,14 +46,14 @@ export function Portrait({ s, size = 34, glow }: { s: PortraitSeat; size?: numbe
         style={{
           width: outer,
           height: outer,
-          borderRadius: outer / 2,
+          borderRadius: radius(outer),
           overflow: 'hidden',
           ...(glow ? { shadowColor: GOLD, shadowOpacity: 0.9, shadowRadius: 8, elevation: 8, borderWidth: 2, borderColor: '#FFE7A0' } : null),
         }}
       >
-        <GradientView from="#F6DE9C" to="#8A6420" radius={outer / 2} className="flex-1 items-center justify-center">
-          <View style={{ padding: ring, borderRadius: size, backgroundColor: s.color }}>
-            <View style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', backgroundColor: source ? '#2E1C0E' : s.color }} className="items-center justify-center">
+        <GradientView from="#F6DE9C" to="#8A6420" radius={radius(outer)} className="flex-1 items-center justify-center">
+          <View style={{ padding: ring, borderRadius: radius(size + ring * 2), backgroundColor: s.color }}>
+            <View style={{ width: size, height: size, borderRadius: radius(size), overflow: 'hidden', backgroundColor: source ? '#2E1C0E' : s.color }} className="items-center justify-center">
               {source ? (
                 <Image source={source} onError={() => setBroken(true)} style={{ width: size, height: size }} resizeMode="cover" />
               ) : s.bot && !s.away ? (
