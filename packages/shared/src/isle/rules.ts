@@ -52,6 +52,8 @@ export interface Player {
   knights: number;
   /** For the end screen. */
   got: number;
+  /** A person who stepped away: a bot plays their seat until they're back. */
+  away?: boolean;
 }
 
 export interface Building {
@@ -112,6 +114,7 @@ export type IsleEvent =
   | { k: 'longest'; p: number | null; edges?: number[] }
   | { k: 'army'; p: number | null }
   | { k: 'end'; p: number }
+  | { k: 'away'; p: number; on: boolean }
   | { k: 'win'; p: number };
 
 export interface IsleState {
@@ -175,7 +178,9 @@ export type IsleAction =
   | { t: 'counter'; give: Partial<Hand>; want: Partial<Hand> }
   | { t: 'accept'; with: number }
   | { t: 'cancel' }
-  | { t: 'end' };
+  | { t: 'end' }
+  /** A person stepped away (a bot plays for them) or came back. */
+  | { t: 'away'; on: boolean };
 
 export interface Seat {
   id: string;
@@ -495,6 +500,15 @@ export function apply(prev: IsleState, seat: number, a: IsleAction, id?: string)
 
 function step(s: IsleState, p: number, a: IsleAction): string | null {
   const me = s.players[p]!;
+  if (a.t === 'away') {
+    // Only a person's seat can be handed to a bot, and only theirs comes back.
+    if (me.bot && !me.away) return 'not a person';
+    if (!!me.away === !!a.on) return a.on ? 'already away' : 'already here';
+    me.away = !!a.on;
+    me.bot = !!a.on;
+    note(s, { k: 'away', p, on: !!a.on });
+    return null;
+  }
   if (s.phase === 'setup') return setupStep(s, p, a);
 
   if (a.t === 'discard') {

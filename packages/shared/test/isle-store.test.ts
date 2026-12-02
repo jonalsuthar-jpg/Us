@@ -241,10 +241,10 @@ describe('isle store', () => {
     await b.load();
     bus.held = [];
     bus.hold = false;
-    const alone = (st: IsleStore) => (st as unknown as { partnerHere: boolean }).partnerHere;
-    (a as unknown as { setPartner(h: boolean): void }).setPartner(false);
-    (b as unknown as { setPartner(h: boolean): void }).setPartner(false);
-    expect(alone(a) || alone(b)).toBe(false);
+    const forget = (st: IsleStore, id: string) => (st as unknown as { setHere(id: string, h: boolean): void }).setHere(id, false);
+    forget(a, 'b');
+    forget(b, 'a');
+    expect(a.snapshot().partnerHere || b.snapshot().partnerHere).toBe(false);
     expect(a.drivesBots() && b.drivesBots()).toBe(true);
     // Both play every bot move themselves, hearing each other only now and then.
     bus.hold = true;
@@ -254,8 +254,8 @@ describe('isle store', () => {
       if (i % 10 === 9) {
         bus.release();
         bus.hold = true;
-        (a as unknown as { setPartner(h: boolean): void }).setPartner(false);
-        (b as unknown as { setPartner(h: boolean): void }).setPartner(false);
+        forget(a, 'b');
+        forget(b, 'a');
       }
     }
     bus.release();
@@ -325,4 +325,93 @@ describe('isle store', () => {
     expect(stateOf(solo).phase).toBe('over');
     expect([...server.games.values()][0]!.state).toEqual(stateOf(solo));
   }, 60000);
+  describe('an open room of three people and a bot', () => {
+    const ROOM = [
+      { id: 'p1', name: 'Asha', bot: false },
+      { id: 'p2', name: 'Ravi', bot: false },
+      { id: 'p3', name: 'Neel', bot: false },
+      { id: 'bot:tara', name: 'Tara', bot: true },
+    ];
+    function room() {
+      const clock = new Clock();
+      const server = new Server();
+      const bus = new Bus();
+      const [x, y, z] = ['p1', 'p2', 'p3'].map((id) => new IsleStore(server.api(), bus.link(id), id, clock, { takeover: true }));
+      return { clock, server, x: x!, y: y!, z: z! };
+    }
+
+    it('only the lowest id of the people here plays the bot', async () => {
+      const { clock, x, y, z } = room();
+      for (const st of [x, y, z]) await st.open();
+      await y.start(ROOM, 5);
+      await clock.run(10);
+      expect([x, y, z].map((st) => st.drivesBots())).toEqual([true, false, false]);
+      expect(y.snapshot().here.sort()).toEqual(['p1', 'p3']);
+      x.close();
+      await clock.run(10);
+      expect([y, z].map((st) => st.drivesBots())).toEqual([true, false]);
+    });
+
+    it('plays a whole game in step', async () => {
+      const { clock, server, x, y, z } = room();
+      for (const st of [x, y, z]) await st.open();
+      await x.start(ROOM, 4321);
+      for (let i = 0; i < 20000 && stateOf(x).phase !== 'over'; i++) {
+        playHumans(x, y, z);
+        await clock.run(400);
+      }
+      await clock.run(3000);
+      expect(stateOf(x).phase).toBe('over');
+      expect(stateOf(y)).toEqual(stateOf(x));
+      expect(stateOf(z)).toEqual(stateOf(x));
+      expect([...server.games.values()][0]!.state).toEqual(stateOf(x));
+    }, 60000);
+
+    it('someone gone a minute is played by a bot, and gets their seat back', async () => {
+      const { clock, server, x, y, z } = room();
+      for (const st of [x, y, z]) await st.open();
+      await x.start(ROOM, 8);
+      await clock.run(10);
+      // Ravi leaves without a word (a closed laptop), and the game comes to wait on him.
+      const ravi = stateOf(x).players.findIndex((p) => p.id === 'p2');
+      y.close();
+      for (let i = 0; i < 2000 && !waitingOn(stateOf(x)).includes(ravi); i++) {
+        playHumans(x, z);
+        await clock.run(400);
+      }
+      expect(stateOf(x).players[ravi]!.bot).toBe(false);
+      await clock.run(65_000);
+      const s = stateOf(x);
+      expect(s.players[ravi]).toMatchObject({ id: 'p2', bot: true, away: true });
+      expect(s.log.some((e) => e.k === 'away' && e.p === ravi && e.on)).toBe(true);
+      // The bot plays on for him.
+      const mv = s.mv;
+      for (let i = 0; i < 50; i++) {
+        playHumans(x, z);
+        await clock.run(400);
+      }
+      expect(stateOf(x).mv).toBeGreaterThan(mv);
+      // Back again: his seat is his.
+      const back = new IsleStore(server.api(), (y as unknown as { link: IsleLink }).link, 'p2', clock, { takeover: true });
+      await back.open();
+      await clock.run(2000);
+      expect(stateOf(back).players[ravi]).toMatchObject({ bot: false, away: false });
+      expect(stateOf(x).players[ravi]!.bot).toBe(false);
+    }, 60000);
+
+    it('a seat can only be handed over with takeover on, and only taken back by its owner', async () => {
+      const { clock, x } = room();
+      await x.open();
+      await x.start(ROOM, 9);
+      const s = stateOf(x);
+      const other = s.players.findIndex((p) => p.id === 'p2');
+      const mine = x.snapshot().seat;
+      expect(x.move(mine, { t: 'away', on: true })).toBe('not your seat');
+      expect(x.move(other, { t: 'away', on: true })).toBeNull();
+      expect(x.move(other, { t: 'away', on: false })).toBe('not your seat');
+      const couple = new IsleStore(new Server().api(), { send: () => {}, on: () => () => {} }, 'p1', clock);
+      await couple.start(ROOM, 9);
+      expect(couple.move(other, { t: 'away', on: true })).toBe('not your seat');
+    });
+  });
 });

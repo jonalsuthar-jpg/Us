@@ -1,18 +1,12 @@
 'use client';
 
-import { useIsle, type Seat } from '@us/shared/isle';
+import { useIsle } from '@us/shared/isle';
 import { useCouple } from '@us/shared/react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import { seatsFor } from './bots';
 import { IsleTable } from './isle-table';
 import { useIsleSound } from './use-isle-sound';
-
-/** The bots who make up the table: two when we play together, all three when one of us plays alone. */
-const BOTS: Seat[] = [
-  { id: 'bot:meera', name: 'Meera', bot: true },
-  { id: 'bot:kabir', name: 'Kabir', bot: true },
-  { id: 'bot:tara', name: 'Tara', bot: true },
-];
 
 /**
  * Isle straight onto the board: the game the two of us share, or with
@@ -29,10 +23,16 @@ export function IsleView() {
   const [problem, setProblem] = useState<string | null>(null);
   const starting = useRef(false);
 
-  const seats = (): Seat[] =>
-    solo
-      ? [{ id: me.id, name: me.display_name || 'You', bot: false }, ...BOTS]
-      : [{ id: me.id, name: me.display_name || 'You', bot: false }, { id: partner.id, name: partner.display_name || 'Partner', bot: false }, ...BOTS.slice(0, 2)];
+  // Two bots when we play together, all three when one of us plays alone.
+  const seats = () =>
+    seatsFor(
+      solo
+        ? [{ id: me.id, name: me.display_name || 'You' }]
+        : [
+            { id: me.id, name: me.display_name || 'You' },
+            { id: partner.id, name: partner.display_name || 'Partner' },
+          ],
+    );
   const start = () => {
     if (!store || starting.current) return;
     starting.current = true;

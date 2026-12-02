@@ -414,6 +414,8 @@ export function describe(s: IsleState, me: number, e: IsleEvent): string | null 
       return `${who} ${e.p === me ? 'have' : 'has'} the largest army`;
     case 'end':
       return null;
+    case 'away':
+      return e.on ? `${who} stepped away: a bot plays for now` : `${who} ${e.p === me ? 'are' : 'is'} back`;
     case 'win':
       return `${who} ${e.p === me ? 'win' : 'wins'}!`;
   }

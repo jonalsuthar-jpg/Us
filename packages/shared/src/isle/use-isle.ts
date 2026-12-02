@@ -5,12 +5,12 @@ import { useCouple } from '../react/couple-provider';
 import { waitingOn } from './rules';
 import { IsleStore, type IsleLink, type IsleSnapshot } from './store';
 
-const EMPTY: IsleSnapshot = { loaded: false, game: null, seat: -1, partnerHere: false, botThinking: null };
+const EMPTY: IsleSnapshot = { loaded: false, game: null, seat: -1, partnerHere: false, here: [], botThinking: null };
 /** Long enough for the move that handed over the turn to be saved (the server checks). */
 const NUDGE_AFTER_MS = 4000;
 
 /** A game alone talks to nobody: nothing goes out, nothing comes in. */
-const SILENT: IsleLink = { send: () => {}, on: () => () => {} };
+export const SILENT: IsleLink = { send: () => {}, on: () => () => {} };
 
 /**
  * Isle while its screen is open: the game, kept in step with my partner's

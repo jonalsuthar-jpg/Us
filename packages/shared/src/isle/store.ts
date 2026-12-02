@@ -7,10 +7,14 @@
  * gets 'stale': that phone loads what's saved, plays its own move again on
  * top (if it still can be made) and tells the other.
  *
- * The bots are played by one phone: mine when my partner isn't in the game,
- * otherwise whichever of us has the lower id. A bot's move is worked out
- * from the state alone and carries an id made from the move count, so if
+ * The bots are played by one phone: whichever of the people here has the
+ * lowest id (mine when nobody else is in the game). A bot's move is worked
+ * out from the state alone and carries an id made from the move count, so if
  * both phones ever play it, it still only counts once.
+ *
+ * With takeover on (the open rooms, up to four people), someone the game is
+ * waiting on who hasn't been seen for a minute is handed to a bot; they get
+ * their seat back as soon as they're here again.
  */
 import { AWARD_MS, BANNER_MS, DICE_LAND_S, FLIGHT_GAP_MS, FLIGHT_MS } from './timing';
 import { greedyMove } from './bots/greedy';
@@ -43,7 +47,7 @@ export type IsleWire =
   | { k: 'state'; from: string; game: string; state: IsleState }
   | { k: 'new'; from: string; game: string; state: IsleState }
   | { k: 'want'; from: string; game: string; mv: number }
-  | { k: 'hello' | 'here' | 'bye'; from: string };
+  | { k: 'hello' | 'here' | 'bye'; from: string; game?: string; mv?: number };
 
 export interface IsleLink {
   send(w: IsleWire): void;
@@ -89,13 +93,18 @@ export function botDelay(s: IsleState): number {
 const SAVE_GAP_MS = 250;
 const HEARTBEAT_MS = 15_000;
 const GONE_AFTER_MS = 40_000;
+/** With takeover on: how long someone the game waits on can be gone before a bot plays for them. */
+export const AWAY_AFTER_MS = 60_000;
 
 export interface IsleSnapshot {
   loaded: boolean;
   game: IsleGame | null;
   /** My seat in the game, or -1. */
   seat: number;
+  /** Anyone else here. */
   partnerHere: boolean;
+  /** The other people here, by id. */
+  here: string[];
   /** A bot is about to move (for a "thinking…" sign). */
   botThinking: number | null;
 }
@@ -110,8 +119,11 @@ export class IsleStore {
   private saving = false;
   private lastSaveAt = 0;
   private saveTimer: unknown = null;
-  private partnerSeenAt = 0;
-  private partnerHere = false;
+  /** When each other person was last heard from; only those here are kept. */
+  private seen = new Map<string, number>();
+  /** When this game was opened or adopted: nobody is handed to a bot before they've had a minute to say hello. */
+  private since = 0;
+  private awayTimer: unknown = null;
   private botTimer: unknown = null;
   private botFor = -1;
   private beat: unknown = null;
@@ -126,17 +138,21 @@ export class IsleStore {
     private readonly link: IsleLink,
     readonly me: string,
     private readonly clock: IsleClock = realClock,
+    private readonly opts: { takeover?: boolean } = {},
   ) {}
 
   /** The game screen opened: load, say hello, start listening. */
   open() {
     this.closed = false;
+    this.since = this.clock.now();
     this.offLink = this.link.on((w) => this.receive(w));
     this.link.send({ k: 'hello', from: this.me });
     const tick = () => {
       if (this.closed) return;
-      this.link.send({ k: 'here', from: this.me });
-      if (this.partnerHere && this.clock.now() - this.partnerSeenAt > GONE_AFTER_MS) this.setPartner(false);
+      // Saying where I am too: anyone behind catches up.
+      this.link.send({ k: 'here', from: this.me, game: this.game?.id, mv: this.game?.state.mv });
+      const now = this.clock.now();
+      for (const [id, at] of [...this.seen]) if (now - at > GONE_AFTER_MS) this.setHere(id, false);
       this.beat = this.clock.later(tick, HEARTBEAT_MS);
     };
     this.beat = this.clock.later(tick, HEARTBEAT_MS);
@@ -148,8 +164,8 @@ export class IsleStore {
     this.link.send({ k: 'bye', from: this.me });
     this.offLink?.();
     this.offLink = null;
-    for (const t of [this.beat, this.botTimer, this.saveTimer, this.catchUp]) if (t != null) this.clock.cancel(t);
-    this.beat = this.botTimer = this.saveTimer = this.catchUp = null;
+    for (const t of [this.beat, this.botTimer, this.saveTimer, this.catchUp, this.awayTimer]) if (t != null) this.clock.cancel(t);
+    this.beat = this.botTimer = this.saveTimer = this.catchUp = this.awayTimer = null;
     this.botFor = -1;
   }
 
@@ -165,7 +181,8 @@ export class IsleStore {
         loaded: this.loaded,
         game: this.game,
         seat,
-        partnerHere: this.partnerHere,
+        partnerHere: this.seen.size > 0,
+        here: [...this.seen.keys()],
         botThinking: this.botTimer != null ? this.botFor : null,
       };
     }
@@ -198,7 +215,10 @@ export class IsleStore {
     if (!g) return 'no game';
     const who = g.state.players[seat];
     if (!who) return 'not at the table';
-    if (who.id !== this.me && !who.bot) return 'not your seat';
+    if (a?.t === 'away') {
+      // Anyone may hand someone else's seat to a bot (with takeover on); only they take it back.
+      if (a.on ? !this.opts.takeover || who.id === this.me : who.id !== this.me) return 'not your seat';
+    } else if (who.id !== this.me && !who.bot) return 'not your seat';
     const next = apply(g.state, seat, a, id);
     if (typeof next === 'string') return next;
     const mv = g.state.mv;
@@ -221,20 +241,22 @@ export class IsleStore {
 
   private take(w: IsleWire) {
     if (w.from === this.me || this.closed) return;
-    this.partnerSeenAt = this.clock.now();
     switch (w.k) {
       case 'hello':
         this.link.send({ k: 'here', from: this.me });
-        this.setPartner(true);
+        this.setHere(w.from, true);
         return;
-      case 'here':
-        this.setPartner(true);
+      case 'here': {
+        this.setHere(w.from, true);
+        const g = this.game;
+        if (g && w.game === g.id && typeof w.mv === 'number' && w.mv > g.state.mv) this.want();
         return;
+      }
       case 'bye':
-        this.setPartner(false);
+        this.setHere(w.from, false);
         return;
     }
-    this.setPartner(true);
+    this.setHere(w.from, true);
     const g = this.game;
     switch (w.k) {
       case 'new':
@@ -284,6 +306,7 @@ export class IsleStore {
   }
 
   private adopt(g: IsleGame) {
+    if (this.game?.id !== g.id) this.since = this.clock.now();
     this.game = g;
     this.pending = [];
     this.changed();
@@ -300,19 +323,24 @@ export class IsleStore {
     if (!force && base.mv <= g.state.mv) return;
     let s = base;
     const kept: Pending[] = [];
+    let played = false;
     for (const p of this.pending) {
-      if (s.recent.includes(p.id)) continue;
+      if (s.recent.includes(p.id)) {
+        // Already in a state from another phone, which may never be saved: mine
+        // until a save of it lands. From the server it's saved.
+        if (!force) kept.push(p);
+        continue;
+      }
       const next = apply(s, p.seat, p.a, p.id);
       if (typeof next === 'string') continue;
       s = next;
       kept.push(p);
+      played = true;
     }
     this.pending = kept;
     this.game = { id: g.id, state: s };
-    if (kept.length) {
-      this.link.send({ k: 'state', from: this.me, game: g.id, state: s });
-      this.queueSave();
-    }
+    if (kept.length) this.queueSave();
+    if (played) this.link.send({ k: 'state', from: this.me, game: g.id, state: s });
     this.changed();
   }
 
@@ -337,6 +365,9 @@ export class IsleStore {
     } catch (e) {
       if (e instanceof StaleIsleError) {
         await this.load().catch(() => {});
+        // Another phone may already be further on than what's saved.
+        const now = this.game;
+        if (now && !this.closed) this.link.send({ k: 'want', from: this.me, game: now.id, mv: now.state.mv });
       } else {
         // Too fast, or the network: try again shortly.
         retry = true;
@@ -351,20 +382,71 @@ export class IsleStore {
     this.queueSave();
   }
 
-  private setPartner(here: boolean) {
-    if (here) this.partnerSeenAt = this.clock.now();
-    if (this.partnerHere === here) return;
-    this.partnerHere = here;
-    this.changed();
+  private setHere(id: string, here: boolean) {
+    const was = this.seen.has(id);
+    if (here) this.seen.set(id, this.clock.now());
+    else this.seen.delete(id);
+    if (was !== here) this.changed();
   }
 
-  /** Whether this phone plays the bots right now. */
+  /** Whether this phone plays the bots right now: mine has the lowest id of the people at the table who are here. */
   drivesBots(): boolean {
     const g = this.game;
     if (!g) return false;
-    if (!this.partnerHere) return true;
-    const partner = g.state.players.find((p) => !p.bot && p.id !== this.me);
-    return !partner || this.me < partner.id;
+    return !g.state.players.some((p) => p.id !== this.me && (!p.bot || p.away) && this.seen.has(p.id) && p.id < this.me);
+  }
+
+  /**
+   * With takeover on: my own seat back if a bot was playing it; and on the
+   * phone that plays the bots, someone the game waits on who's been gone a
+   * minute handed to a bot.
+   */
+  private awayNext() {
+    if (this.awayTimer != null) {
+      this.clock.cancel(this.awayTimer);
+      this.awayTimer = null;
+    }
+    const s = this.game?.state;
+    if (!this.opts.takeover || !s || s.phase === 'over' || this.closed) return;
+    const mine = s.players.findIndex((p) => p.id === this.me);
+    if (mine >= 0 && s.players[mine]!.away) {
+      this.awayTimer = this.clock.later(() => {
+        this.awayTimer = null;
+        const mv = this.game?.state.mv;
+        try {
+          this.move(mine, { t: 'away', on: false }, `back:${mv}:${mine}`);
+        } catch (e) {
+          console.warn('[isle] seat back failed', e);
+        }
+      }, 0);
+      return;
+    }
+    if (!this.drivesBots()) return;
+    const lastSeen = (id: string) => Math.max(this.seen.get(id) ?? 0, this.since);
+    const due = waitingOn(s)
+      .filter((p) => !s.players[p]!.bot && s.players[p]!.id !== this.me)
+      .map((p) => lastSeen(s.players[p]!.id) + AWAY_AFTER_MS);
+    if (!due.length) return;
+    this.awayTimer = this.clock.later(
+      () => {
+        this.awayTimer = null;
+        const now = this.game?.state;
+        if (!now || now.phase === 'over' || !this.drivesBots()) return;
+        // This runs from a timer: anything thrown here would close the app on a phone.
+        try {
+          const at = this.clock.now();
+          const gone = waitingOn(now).filter((p) => {
+            const pl = now.players[p]!;
+            return !pl.bot && pl.id !== this.me && at - lastSeen(pl.id) >= AWAY_AFTER_MS;
+          });
+          for (const p of gone) this.move(p, { t: 'away', on: true }, `away:${this.game!.state.mv}:${p}`);
+          if (!gone.length) this.changed();
+        } catch (e) {
+          console.warn('[isle] takeover failed', e);
+        }
+      },
+      Math.max(0, Math.min(...due) - this.clock.now()),
+    );
   }
 
   /** A bot's turn to act and this phone plays them: move after a moment. */
@@ -416,6 +498,7 @@ export class IsleStore {
 
   private changed() {
     this.botsNext();
+    this.awayNext();
     this.snap = null;
     for (const fn of [...this.listeners]) fn();
   }

@@ -1504,5 +1504,73 @@ await test('our house: both of us change things, through the version check; nobo
 
 });
 
+await test('isle rooms: anyone with a name, only seated people save, saves go forwards', async () => {
+  const anon = async (fn) => {
+    await db.exec(`reset role; set role anon; select set_config('request.jwt.claim.sub', '', false);`);
+    try {
+      return await fn();
+    } finally {
+      await db.exec(`reset role;`);
+    }
+  };
+  const call = (sql, params) => anon(async () => (await q(sql, params))[0].r);
+  // save_isle_room turns away a second save within 100 ms.
+  const pause = () => new Promise((res) => setTimeout(res, 150));
+  const A = { pid: 'aaaaaaaa-1111', key: 'key-of-asha-0123456789' };
+  const B = { pid: 'bbbbbbbb-2222', key: 'key-of-ravi-0123456789' };
+  const C = { pid: 'cccccccc-3333', key: 'key-of-neel-0123456789' };
+
+  const room = await call(`select public.create_isle_room('  Asha  ', $1, $2) r`, [A.pid, A.key]);
+  assert.match(room.code, /^[A-HJ-NP-Z2-9]{6}$/);
+  assert.deepEqual(room.seats, [{ id: A.pid, name: 'Asha' }]);
+  assert.equal(room.status, 'lobby');
+  await rejects(call(`select public.create_isle_room('', $1, $2) r`, [A.pid, A.key]), /name needed/, 'no name');
+  await rejects(call(`select public.create_isle_room('X', 'bad id!', $1) r`, [A.key]), /bad player/, 'bad id');
+
+  // The tables themselves are shut, to anon and signed in alike.
+  await rejects(anon(() => q(`select * from public.isle_rooms`)), /permission denied/, 'anon select');
+  await rejects(anon(() => q(`select * from public.isle_room_keys`)), /permission denied/, 'anon keys');
+  await rejects(as(jonal, () => q(`select * from public.isle_rooms`)), /permission denied/, 'user select');
+  await rejects(anon(() => q(`select public.isle_room_holds($1, $2, $3)`, [room.code, A.pid, A.key])), /permission denied/, 'helper');
+
+  // Joining: a lower-case code is fine; the same person again keeps one seat; someone else's id needs their key.
+  const r2 = await call(`select public.join_isle_room(lower($1), 'Ravi', $2, $3) r`, [room.code, B.pid, B.key]);
+  assert.deepEqual(r2.seats.map((s) => s.name), ['Asha', 'Ravi']);
+  assert.equal((await call(`select public.join_isle_room($1, 'Ravi K', $2, $3) r`, [room.code, B.pid, B.key])).seats.length, 2);
+  await rejects(call(`select public.join_isle_room($1, 'Imp', $2, $3) r`, [room.code, B.pid, C.key]), /not your seat/, 'stolen id');
+  await rejects(call(`select public.join_isle_room('ZZZZZZ', 'Neel', $1, $2) r`, [C.pid, C.key]), /no room/, 'no room');
+  assert.equal(await call(`select public.get_isle_room('ZZZZZZ') r`), null);
+  const seen = await call(`select public.get_isle_room($1) r`, [room.code]);
+  assert.equal(JSON.stringify(seen).includes(A.key), false, 'keys never shown');
+
+  // Dealing: the host only, with everyone seated at the table as a person.
+  const players = (ids) => ids.map((id) => ({ id, bot: id.startsWith('bot:') }));
+  const state = (mv, ids = [A.pid, B.pid, 'bot:meera', 'bot:kabir']) => JSON.stringify({ mv, phase: 'main', players: players(ids) });
+  const start = (who, s) => call(`select public.start_isle_room($1, $2, $3, $4::jsonb) r`, [room.code, who.pid, who.key, s]);
+  await rejects(start(B, state(0)), /host only/, 'not host');
+  await rejects(start(A, state(0, [A.pid, 'bot:a', 'bot:b', 'bot:c'])), /bad seats/, 'left out');
+  await rejects(start(A, JSON.stringify({ mv: 0, players: [{ id: A.pid, bot: false }, { id: B.pid, bot: false }, { id: 'x', bot: true }, { id: 'bot:c', bot: true }] })), /bad seats/, 'odd bot');
+  const game = await start(A, state(0));
+  await rejects(call(`select public.join_isle_room($1, 'Neel', $2, $3) r`, [room.code, C.pid, C.key]), /already started/, 'late');
+  // Back in with my key after the deal.
+  assert.equal((await call(`select public.join_isle_room($1, '', $2, $3) r`, [room.code, B.pid, B.key])).status, 'playing');
+
+  // Saving: seated, with the key, the right game, further on.
+  const save = (who, mv, g = game) => call(`select public.save_isle_room($1, $2, $3, $4, $5::jsonb) r`, [room.code, who.pid, who.key, g, state(mv)]);
+  await pause();
+  assert.equal(await save(B, 1), 1);
+  await pause();
+  await rejects(save(A, 1), /stale/, 'not further on');
+  await rejects(save(C, 5), /not your seat/, 'not seated');
+  await rejects(call(`select public.save_isle_room($1, $2, $3, $4, $5::jsonb) r`, [room.code, A.pid, B.key, game, state(5)]), /not your seat/, 'wrong key');
+  await pause();
+  await rejects(save(A, 6, '00000000-0000-0000-0000-000000000000'), /stale/, 'another game');
+  await pause();
+  assert.equal(await save(A, 2), 2);
+  const after = await call(`select public.get_isle_room($1) r`, [room.code]);
+  assert.equal(after.version, 2);
+  assert.equal(after.game, game);
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
 await db.close();

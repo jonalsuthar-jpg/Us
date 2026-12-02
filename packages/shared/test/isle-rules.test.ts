@@ -330,3 +330,26 @@ describe('isle full games', () => {
     }
   });
 });
+
+describe('isle stepping away', () => {
+  it('a bot plays a person who stepped away, nothing else changes, and they come back', () => {
+    const s = afterSetup(11);
+    const p = s.players.findIndex((pl) => pl.id === 'a');
+    const away = ok(s, p, { t: 'away', on: true });
+    expect(away.players[p]).toMatchObject({ id: 'a', bot: true, away: true });
+    expect(away.players[p]!.hand).toEqual(s.players[p]!.hand);
+    expect([away.turn, away.phase, away.mv]).toEqual([s.turn, s.phase, s.mv + 1]);
+    expect(away.log.at(-1)).toEqual({ k: 'away', p, on: true });
+    expect(apply(away, p, { t: 'away', on: true })).toBe('already away');
+    const back = ok(away, p, { t: 'away', on: false });
+    expect(back.players[p]).toMatchObject({ bot: false, away: false });
+    expect(apply(back, p, { t: 'away', on: false })).toBe('already here');
+  });
+
+  it('a real bot is never handed over or taken back', () => {
+    const s = afterSetup(11);
+    const bot = s.players.findIndex((pl) => pl.bot);
+    expect(apply(s, bot, { t: 'away', on: true })).toBe('not a person');
+    expect(apply(s, bot, { t: 'away', on: false })).toBe('not a person');
+  });
+});
