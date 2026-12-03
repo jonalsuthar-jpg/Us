@@ -50,13 +50,14 @@ import {
   type Res,
 } from '@us/shared/isle';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { cn } from '@/lib/cn';
 import { DevCardDialog, ResourceChooser } from './dev-cards';
 import { FlyCards, Notifications } from './effects';
 import { AdaptiveResolution, gpuFit, startDpr } from './gpu';
 import { AwardDetail } from './awards';
 import { useBubbles } from './bubbles';
 import { IsleKeyframes, IslePhotos } from './kit';
-import { RotateNotice, usePhone } from './phone-table';
+import { PHONE_PROMPT, PHONE_TOP, PhoneMe, PhoneSeats, RotateNotice, usePhone } from './phone-table';
 import { BuildCard, BuildTray, DevDeck, HandStrip, PlayerBanner, SideRail, TableDice, TablePrompt, TurnButtons } from './table-objects';
 import { DiscardPanel, Log, Results, StealPanel } from './panels';
 import { PlayerPanel } from './table-parts';
@@ -245,10 +246,13 @@ export function IsleTable({
   const ui = onPhone
     ? Math.max(0.55, Math.min(0.78, screen.h / 520, screen.w / 1150))
     : Math.max(0.55, Math.min(1, screen.w / 1500, screen.h / 860));
-  const bannersH = BANNERS_H * ui;
-  const promptH = PROMPT_H * ui;
+  // A phone has a thin row of chips along the top instead of the banners.
+  const bannersH = onPhone ? PHONE_TOP : BANNERS_H * ui;
+  const promptH = onPhone ? PHONE_PROMPT : PROMPT_H * ui;
   const railW = RAIL_W * ui;
   const [players, setPlayers] = useState(false);
+  const togglePlayers = useCallback(() => setPlayers((v) => !v), []);
+  const [costs, setCosts] = useState(false);
   const myView = view.seats[me];
   // The island between the banners and my cards (it may run under the words over it and the top of my cards);
   // the table's corners (build card and deck, dice and buttons) sit beside it.
@@ -270,7 +274,7 @@ export function IsleTable({
   const start: Partial<Hand> = Object.fromEntries(Object.entries(picked).flatMap(([r, on]) => (on ? [[r, 1]] : [])));
   // The banners in turn order, starting with me.
   const n = view.seats.length;
-  const order = Array.from({ length: n }, (_, i) => view.seats[(Math.max(0, me) + i) % n]!);
+  const order = useMemo(() => Array.from({ length: n }, (_, i) => view.seats[(Math.max(0, me) + i) % n]!), [view.seats, me, n]);
   // What I can build now, on my turn: the tray slides in (with a soft sound, once a turn), unless folded for this turn.
   const buildable = canBuildNow(view) || live.k === 'build';
   const [foldedOn, setFoldedOn] = useState<number | null>(null);
@@ -281,12 +285,13 @@ export function IsleTable({
     sound?.play('card', 0.45);
   }, [view, state.turnNo, sound]);
   const pickBuild = (what: BuildOption['what']) => {
+    setCosts(false);
     if (what === 'dev') move({ t: 'buy' });
     else setMode(live.k === 'build' && live.what === what ? IDLE : { k: 'build', what });
   };
 
   return (
-    <div className="fixed inset-0 z-50 select-none overflow-hidden bg-[#140B06] font-sans">
+    <div className={cn('fixed inset-0 z-50 select-none overflow-hidden bg-[#140B06] font-sans', onPhone && 'isle-calm')}>
       <IsleKeyframes />
       <IslePhotos.Provider value={photos}>
       <BoardSurface api={api} onTap={tap} onPoint={point} hovering={!!hover}>
@@ -310,14 +315,20 @@ export function IsleTable({
         </Canvas>
       </BoardSurface>
 
-      {/* Along the top: everyone, in turn order from me. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center" style={{ paddingTop: 16 * ui }}>
-        <div className="flex gap-3 px-3" style={{ zoom: ui }}>
-          {order.map((x) => (
-            <PlayerBanner key={x.seat} s={x} thinking={botThinking === x.seat} bubble={bubbles[x.seat]} onOpen={() => setPlayers((v) => !v)} onAward={setAward} />
-          ))}
+      {/* Along the top: everyone, in turn order from me (on a phone, the others as a thin row of chips). */}
+      {onPhone ? (
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 px-14 pt-1.5">
+          <PhoneSeats view={view} thinking={botThinking} bubbles={bubbles} onSeat={togglePlayers} onAward={setAward} />
         </div>
-      </div>
+      ) : (
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center" style={{ paddingTop: 16 * ui }}>
+          <div className="flex gap-3 px-3" style={{ zoom: ui }}>
+            {order.map((x) => (
+              <PlayerBanner key={x.seat} s={x} thinking={botThinking === x.seat} bubble={bubbles[x.seat]} onOpen={togglePlayers} onAward={setAward} />
+            ))}
+          </div>
+        </div>
+      )}
       {/* What's happening, over the island; anything asked of me under it. */}
       <div className="pointer-events-none absolute inset-x-0 z-10 flex flex-col items-center" style={{ top: bannersH }}>
         <div style={{ zoom: ui }}>
@@ -339,7 +350,7 @@ export function IsleTable({
 
       {/* Down the left: a slim rail of round buttons. */}
       {/* (zoom scales an element's own offsets too: they're given here in its unzoomed pixels.) */}
-      <div className="absolute left-0 z-10" style={{ top: (bannersH + 16 * ui) / side, paddingLeft: 12, zoom: side }}>
+      <div className="absolute left-0 z-10" style={{ top: (onPhone ? 8 : bannersH + 16 * ui) / side, paddingLeft: onPhone ? 8 : 12, zoom: side }}>
         <SideRail
           top={top}
           muted={muted}
@@ -351,16 +362,35 @@ export function IsleTable({
           onAwards={() => setAward('longest')}
           onToggleSound={onToggleSound}
           onToggleMusic={onPhone ? undefined : onToggleMusic}
+          costs={costs}
+          onCosts={onPhone ? () => setCosts((v) => !v) : undefined}
         />
       </div>
 
-      {/* On the table, bottom left: the build costs card and the development deck. */}
-      <div className="pointer-events-none absolute bottom-0 left-0 z-10 flex items-end gap-5" style={{ paddingLeft: 20, paddingBottom: 18, zoom: side }}>
-        <BuildCard view={view} mode={live} onPick={pickBuild} />
-        <div className="mb-4">
-          <DevDeck view={view} onBuy={() => move({ t: 'buy' })} />
+      {onPhone ? (
+        <>
+          {/* A phone, bottom left: me, by the development deck; the build costs card opens from the rail. */}
+          <div className="pointer-events-none absolute bottom-0 left-0 z-10 flex items-end gap-2 pb-2 pl-2">
+            {myView ? <PhoneMe s={myView} bubble={bubbles[myView.seat]} onAward={setAward} /> : null}
+            <div className="mb-1 ml-1" style={{ zoom: 0.62 }}>
+              <DevDeck view={view} onBuy={() => move({ t: 'buy' })} />
+            </div>
+          </div>
+          {costs ? (
+            <div className="absolute z-20" style={{ top: (PHONE_TOP + 4) / side, left: 56 / side, zoom: side }}>
+              <BuildCard view={view} mode={live} onPick={pickBuild} />
+            </div>
+          ) : null}
+        </>
+      ) : (
+        /* On the table, bottom left: the build costs card and the development deck. */
+        <div className="pointer-events-none absolute bottom-0 left-0 z-10 flex items-end gap-5" style={{ paddingLeft: 20, paddingBottom: 18, zoom: side }}>
+          <BuildCard view={view} mode={live} onPick={pickBuild} />
+          <div className="mb-4">
+            <DevDeck view={view} onBuy={() => move({ t: 'buy' })} />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Along the bottom, in the middle: my cards. */}
       <div ref={dock} className="pointer-events-none absolute bottom-0 left-1/2 z-10 -translate-x-1/2" style={{ zoom: ui }}>

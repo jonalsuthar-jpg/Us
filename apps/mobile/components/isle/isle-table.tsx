@@ -5,6 +5,7 @@ import {
   IDLE,
   BANNER_MS,
   canBuildNow,
+  sameSeat,
   cuesFor,
   notesFor,
   IsleBoard,
@@ -44,6 +45,7 @@ import {
   ChevronLeft,
   Crown,
   Dice5,
+  Hammer,
   Hourglass,
   House,
   Landmark,
@@ -64,7 +66,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react-native';
-import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Component, createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Image, PixelRatio, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn, FadeInDown, FadeInRight, FadeOut, FadeOutRight, SlideInDown, SlideOutDown, ZoomIn } from 'react-native-reanimated';
@@ -112,6 +114,8 @@ export interface IsleTableProps {
 const NO_PHOTOS: Record<string, string | null> = {};
 /** The banners along the top, the words under them, and the rail down the left. */
 const BANNER_H = 62;
+/** A phone's thin row of chips instead of the banners (its short side is under 500). */
+const CHIP_H = 42;
 const PROMPT_H = 26;
 const RAIL_W = 46;
 
@@ -283,16 +287,21 @@ export function IsleTable({
   }, [over]);
 
   const scale = Math.min(1, DPR[quality] / PixelRatio.get());
+  // A phone held sideways: the others as chips along the top, me bottom left, the costs card behind a button.
+  const { width: sw, height: sh } = useWindowDimensions();
+  const phone = Math.min(sw, sh) < 500;
+  const topH = phone ? CHIP_H : BANNER_H;
+  const [costs, setCosts] = useState(false);
   const pad = { l: Math.max(insets.left, 12), r: Math.max(insets.right, 12), t: Math.max(insets.top, 8), b: Math.max(insets.bottom, 8) };
   // In the canvas's own pixels (it's drawn smaller and scaled up).
   const inset = useMemo<Inset>(
-    () => ({ left: (pad.l + RAIL_W) * scale, right: pad.r * scale, top: (pad.t + BANNER_H + PROMPT_H * 0.4) * scale, bottom: (pad.b + handH * 0.6) * scale }),
-    [pad.l, pad.r, pad.t, pad.b, handH, scale],
+    () => ({ left: (pad.l + RAIL_W) * scale, right: pad.r * scale, top: (pad.t + topH + PROMPT_H * 0.4) * scale, bottom: (pad.b + handH * 0.6) * scale }),
+    [pad.l, pad.r, pad.t, pad.b, handH, scale, topH],
   );
   const myView = view.seats[me];
-  const below = pad.t + BANNER_H + PROMPT_H;
-  // The banners in turn order, starting with me.
-  const order = Array.from({ length: view.seats.length }, (_, i) => view.seats[(Math.max(0, me) + i) % view.seats.length]!);
+  const below = pad.t + topH + PROMPT_H;
+  // The banners in turn order, starting with me (on a phone, the chips: the others, from the next to play).
+  const order = useMemo(() => Array.from({ length: view.seats.length }, (_, i) => view.seats[(Math.max(0, me) + i) % view.seats.length]!), [view.seats, me]);
   // What I can build now, on my turn: the tray slides in (with a nudge, once a turn), unless folded for this turn.
   const buildable = canBuildNow(view) || live.k === 'build';
   const [foldedOn, setFoldedOn] = useState<number | null>(null);
@@ -306,6 +315,7 @@ export function IsleTable({
   const pickBuild = (what: 'road' | 'settle' | 'city' | 'dev') => {
     const b = view.build.find((x) => x.what === what)!;
     if (!b.ok) return setProblem(b.why ?? 'Not now');
+    setCosts(false);
     if (what === 'dev') move({ t: 'buy' });
     else {
       tick();
@@ -349,18 +359,26 @@ export function IsleTable({
         {broken ? <Problem error={broken} onExit={onExit} /> : null}
 
         <FlyStage state={state} me={me} toScreen={toScreen} seats={seatNames} renderCard={flyingFace}>
-          {/* Along the top: everyone, in turn order from me. */}
-          <View pointerEvents="box-none" style={{ position: 'absolute', top: pad.t, left: pad.l, right: pad.r, height: BANNER_H }} className="flex-row justify-center gap-2">
-            {order.map((x) => (
-              <Banner key={x.seat} s={x} thinking={botThinking === x.seat} bubble={bubbles[x.seat]} onAward={setAward} />
-            ))}
-          </View>
+          {/* Along the top: everyone, in turn order from me (on a phone, the others as a thin row of chips). */}
+          {phone ? (
+            <View pointerEvents="box-none" style={{ position: 'absolute', top: pad.t, left: pad.l + RAIL_W, right: pad.r + RAIL_W, height: CHIP_H }} className="flex-row items-center justify-center gap-1.5">
+              {order.slice(1).map((x) => (
+                <SeatChip key={x.seat} s={x} thinking={botThinking === x.seat} bubble={bubbles[x.seat]} onAward={setAward} />
+              ))}
+            </View>
+          ) : (
+            <View pointerEvents="box-none" style={{ position: 'absolute', top: pad.t, left: pad.l, right: pad.r, height: BANNER_H }} className="flex-row justify-center gap-2">
+              {order.map((x) => (
+                <Banner key={x.seat} s={x} thinking={botThinking === x.seat} bubble={bubbles[x.seat]} onAward={setAward} />
+              ))}
+            </View>
+          )}
           {/* What's happening, over the island. */}
-          <View pointerEvents="none" style={{ position: 'absolute', top: pad.t + BANNER_H, left: 0, right: 0 }} className="items-center">
+          <View pointerEvents="none" style={{ position: 'absolute', top: pad.t + topH, left: 0, right: 0 }} className="items-center">
             <TablePrompt view={view} thinking={botThinking != null} />
           </View>
           {/* Down the left: a slim rail of round buttons. */}
-          <View pointerEvents="box-none" style={{ position: 'absolute', top: below, left: pad.l }} className="gap-1.5">
+          <View pointerEvents="box-none" style={{ position: 'absolute', top: phone ? pad.t : below, left: pad.l }} className="gap-1.5">
             {onExit ? (
               <RoundButton label="Leave the table" onPress={onExit}>
                 <ChevronLeft size={20} color={CREAM} />
@@ -369,6 +387,13 @@ export function IsleTable({
             <RoundButton label="Game log" onPress={() => setShowLog((v) => !v)} onLongPress={() => (tick(), setPerf((v) => !v), setStats(null))} active={showLog}>
               <ScrollText size={18} color={CREAM} />
             </RoundButton>
+            {phone ? (
+              <BankSpot>
+                <RoundButton label="Build costs" onPress={() => (tick(), setCosts((v) => !v))} active={costs}>
+                  <Hammer size={18} color={CREAM} />
+                </RoundButton>
+              </BankSpot>
+            ) : null}
             <RoundButton label="Bonus cards" onPress={() => (tick(), setAward('longest'))}>
               <Medal size={18} color={CREAM} />
             </RoundButton>
@@ -384,13 +409,30 @@ export function IsleTable({
 
           {showLog ? <Log state={state} me={me} top={pad.t + 48} left={pad.l} onClose={() => setShowLog(false)} /> : null}
 
-          {/* On the table, bottom left: the build costs card and the development deck. */}
-          <View pointerEvents="box-none" style={{ position: 'absolute', bottom: pad.b, left: pad.l }} className="flex-row items-end gap-3">
-            <BuildCard view={view} mode={live} onPick={pickBuild} />
-            <View className="mb-3">
-              <DevDeck view={view} onBuy={() => pickBuild('dev')} />
+          {phone ? (
+            <>
+              {/* A phone, bottom left: me, by the development deck; the build costs card opens from the rail. */}
+              <View pointerEvents="box-none" style={{ position: 'absolute', bottom: pad.b, left: pad.l }} className="flex-row items-end gap-3">
+                {myView ? <MeCorner s={myView} bubble={bubbles[me]} onAward={setAward} /> : null}
+                <View style={{ transform: [{ scale: 0.8 }] }}>
+                  <DevDeck view={view} onBuy={() => pickBuild('dev')} />
+                </View>
+              </View>
+              {costs ? (
+                <Animated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(100)} style={{ position: 'absolute', top: pad.t + 4, left: pad.l + RAIL_W }}>
+                  <BuildCard view={view} mode={live} onPick={pickBuild} anchor="bank-card" />
+                </Animated.View>
+              ) : null}
+            </>
+          ) : (
+            /* On the table, bottom left: the build costs card and the development deck. */
+            <View pointerEvents="box-none" style={{ position: 'absolute', bottom: pad.b, left: pad.l }} className="flex-row items-end gap-3">
+              <BuildCard view={view} mode={live} onPick={pickBuild} />
+              <View className="mb-3">
+                <DevDeck view={view} onBuy={() => pickBuild('dev')} />
+              </View>
             </View>
-          </View>
+          )}
           {/* Along the bottom, in the middle: my cards. */}
           <View pointerEvents="box-none" style={{ position: 'absolute', bottom: 0, left: 0, right: 0 }} className="items-center">
             <View onLayout={(e) => setHandH(e.nativeEvent.layout.height)}>
@@ -742,7 +784,9 @@ function Prompt({ view, thinking }: { view: TableView; thinking: string | null }
  * longest road and knights and any bonus card they hold; a gold arrow over
  * whose turn it is.
  */
-function Banner({ s, thinking, bubble, onAward }: { s: SeatView; thinking: boolean; bubble?: Shown; onAward: (k: AwardKind) => void }) {
+const Banner = memo(BannerView, (a, b) => sameSeat(a.s, b.s) && a.thinking === b.thinking && a.bubble === b.bubble && a.onAward === b.onAward);
+
+function BannerView({ s, thinking, bubble, onAward }: { s: SeatView; thinking: boolean; bubble?: Shown; onAward: (k: AwardKind) => void }) {
   const at = useAnchor(`seat-${s.seat}`);
   const bump = useBump(`seat-${s.seat}`);
   const ink = s.color === '#EFE8D8' ? INK : '#fff';
@@ -785,6 +829,86 @@ function Banner({ s, thinking, bubble, onAward }: { s: SeatView; thinking: boole
         </Wood>
       </View>
     </Animated.View>
+  );
+}
+
+/** One of the others on a phone, as a chip along the top: portrait, name, cards, points and the bonuses they hold. */
+const SeatChip = memo(SeatChipView, (a, b) => sameSeat(a.s, b.s) && a.thinking === b.thinking && a.bubble === b.bubble && a.onAward === b.onAward);
+
+function SeatChipView({ s, thinking, bubble, onAward }: { s: SeatView; thinking: boolean; bubble?: Shown; onAward: (k: AwardKind) => void }) {
+  const at = useAnchor(`seat-${s.seat}`);
+  const bump = useBump(`seat-${s.seat}`);
+  return (
+    <Animated.View ref={at} collapsable={false} style={[{ flexShrink: 1, maxWidth: 176 }, bump]}>
+      <Wood radius={12} className="flex-row items-center gap-1.5 py-1 pl-1 pr-1.5" style={s.turn ? { borderColor: GOLD, borderWidth: 2 } : undefined}>
+        <View>
+          <Portrait s={s} size={26} glow={s.turn} />
+          <ReplyBubble b={bubble} />
+        </View>
+        <View className="flex-shrink">
+          <View className="flex-row items-center">
+            <Text className="font-sans-bold text-[12px]" style={{ color: CREAM }} numberOfLines={1}>
+              {s.name}
+            </Text>
+            {thinking ? <Dots /> : null}
+            {s.bot || s.away ? <Bot size={10} color="rgba(251,239,213,0.7)" style={{ marginLeft: 3 }} /> : null}
+          </View>
+          <View className="flex-row items-center gap-1.5">
+            <Mini icon={<Layers size={9} color={s.cards > 7 ? '#FF9B7A' : CREAM} />} n={s.cards} hot={s.cards > 7} />
+            <Mini icon={<Sparkles size={9} color={CREAM} />} n={s.dev} />
+            <Mini icon={<Shield size={9} color={s.army ? GOLD : CREAM} />} n={s.knights} gold={s.army} />
+            <Mini icon={<Route size={9} color={s.longest ? GOLD : CREAM} />} n={s.road} gold={s.longest} />
+          </View>
+        </View>
+        <View>
+          <Points n={s.points} />
+          <HeldAwards s={s} w={12} onOpen={onAward} />
+        </View>
+      </Wood>
+    </Animated.View>
+  );
+}
+
+/** Me on a phone, bottom left: my portrait, points and the bonuses I hold (and where my cards fly from and to). */
+const MeCorner = memo(MeCornerView, (a, b) => sameSeat(a.s, b.s) && a.bubble === b.bubble && a.onAward === b.onAward);
+
+function MeCornerView({ s, bubble, onAward }: { s: SeatView; bubble?: Shown; onAward: (k: AwardKind) => void }) {
+  const at = useAnchor(`seat-${s.seat}`);
+  const bump = useBump(`seat-${s.seat}`);
+  return (
+    <Animated.View ref={at} collapsable={false} style={bump} className="flex-row items-end gap-1">
+      <View>
+        <Portrait s={s} size={42} glow={s.turn} />
+        <HeldAwards s={s} w={15} onOpen={onAward} />
+        <ReplyBubble b={bubble} />
+      </View>
+      <Points n={s.points} />
+    </Animated.View>
+  );
+}
+
+/** Points on a gold-rimmed badge. */
+function Points({ n }: { n: number }) {
+  return (
+    <View style={{ width: 26, height: 26, borderRadius: 6, overflow: 'hidden' }}>
+      <GradientView from="#F6DE9C" to="#9A6E22" radius={6} className="flex-1 items-center justify-center p-[2px]">
+        <View style={{ flex: 1, alignSelf: 'stretch', borderRadius: 4, backgroundColor: '#2E1C0E' }} className="items-center justify-center">
+          <Text className="font-sans-bold text-[14px]" style={{ color: '#F4D27A' }}>
+            {n}
+          </Text>
+        </View>
+      </GradientView>
+    </View>
+  );
+}
+
+/** Where paid cards fly to on a phone, whose costs card is put away: the button that opens it. */
+function BankSpot({ children }: { children: ReactNode }) {
+  const bank = useAnchor('bank');
+  return (
+    <View ref={bank} collapsable={false}>
+      {children}
+    </View>
   );
 }
 
@@ -844,8 +968,8 @@ const BUILD_POINTS = { road: '0', settle: '1', city: '2', dev: '?' } as const;
  * short of faded), how many are left and what it's worth. A row I can afford
  * glows; tapping it starts building it (a development card is bought at once).
  */
-function BuildCard({ view, mode, onPick }: { view: TableView; mode: Mode; onPick: (what: 'road' | 'settle' | 'city' | 'dev') => void }) {
-  const bank = useAnchor('bank');
+function BuildCard({ view, mode, onPick, anchor = 'bank' }: { view: TableView; mode: Mode; onPick: (what: 'road' | 'settle' | 'city' | 'dev') => void; anchor?: string }) {
+  const bank = useAnchor(anchor);
   return (
     <View ref={bank} collapsable={false} style={{ width: 168, transform: [{ rotate: '-2deg' }], borderRadius: 10, borderWidth: 2, borderColor: '#8A6420', overflow: 'hidden' }}>
       <GradientView from="#FFF7E2" to="#E6CE98" radius={9} className="gap-[2px] px-1.5 pb-1.5 pt-1">
@@ -1009,7 +1133,7 @@ function BuildTray({
     );
   }
   return (
-    <Animated.View entering={FadeInRight.springify().damping(16)} exiting={FadeOutRight.duration(160)}>
+    <Animated.View entering={FadeInRight.duration(200)} exiting={FadeOutRight.duration(160)}>
       <Wood radius={12} className="gap-1 p-1.5 pt-1">
         <View className="flex-row items-center justify-between px-0.5">
           <Text className="font-sans-bold text-[8.5px] uppercase" style={{ color: 'rgba(232,184,74,0.9)', letterSpacing: 1.2 }}>

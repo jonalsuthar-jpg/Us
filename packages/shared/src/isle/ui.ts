@@ -33,6 +33,7 @@ import {
   type IsleState,
 } from './rules';
 import { PLAYER_COLORS } from './scene/parts';
+import { BOTS } from './faces';
 
 /** What I'm in the middle of on my own screen (nothing to do with the saved game). */
 export type Mode =
@@ -259,7 +260,8 @@ export function tableView(s: IsleState, me: number, mode: Mode = IDLE): TableVie
   const seats: SeatView[] = s.players.map((pl, p) => ({
     seat: p,
     id: pl.id,
-    face: pl.face ?? null,
+    // A game dealt before the faces came has bots without one: they still have theirs.
+    face: pl.face ?? (pl.bot ? BOTS.find((b) => b.id === pl.id)?.face : null) ?? null,
     away: !!pl.away,
     name: seatName(s, me, p),
     real: pl.name,
@@ -515,4 +517,10 @@ export function replyBubbles(prev: IsleState | null, next: IsleState): Bubble[] 
 }
 
 /** Something I can build right now (my turn after the roll, no trade open, the cards and a spot for it): the build tray shows. */
+/** Two seats that look the same: the view rebuilds every seat on every move, so a seat's UI can skip drawing again. */
+export function sameSeat(a: SeatView, b: SeatView): boolean {
+  for (const k of Object.keys(a) as (keyof SeatView)[]) if (a[k] !== b[k]) return false;
+  return true;
+}
+
 export const canBuildNow = (view: Pick<TableView, 'build'>): boolean => view.build.some((b) => b.ok);

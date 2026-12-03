@@ -287,7 +287,8 @@ export function Portrait({ s, size = 40, glow, shape = 'round' }: { s: PortraitS
       <span
         className={cn(
           'block bg-gradient-to-b from-[#F6DE9C] via-[#C99A42] to-[#8A6420] p-[2px] shadow-[0_3px_6px_rgba(0,0,0,0.5)] transition-shadow duration-500',
-          on && 'animate-[isle-ring_1.8s_ease-in-out_infinite]',
+          // (A steady glow under the pulse: on a phone the pulse is off, see isle-calm.)
+          on && 'shadow-[0_0_0_2px_#E8B84A,0_0_14px_3px_rgba(232,184,74,0.8)] animate-[isle-ring_1.8s_ease-in-out_infinite]',
         )}
         style={{ borderRadius: r }}
       >
@@ -357,6 +358,8 @@ export function IsleKeyframes() {
       @keyframes isle-tumble { 0% { transform: translate(-60px, -40px) rotate(-200deg) } 55% { transform: translate(0, -18px) rotate(40deg) } 75% { transform: translate(0, 0) rotate(-8deg) } 88% { transform: translate(0, -5px) rotate(3deg) } 100% { transform: none } }
       @keyframes isle-confetti { 0% { transform: translate(0, -20px) rotate(0deg); opacity: 1 } 85% { opacity: 1 } 100% { transform: translate(var(--dx), 105vh) rotate(var(--spin)); opacity: 0 } }
       @keyframes isle-shake { 0%,100% { transform: none } 25% { transform: translateX(-4px) } 75% { transform: translateX(4px) } }
+      /* A phone: nothing pulses for ever (a glow repainted every frame over the island costs it frames). */
+      .isle-calm [class*="_infinite"] { animation: none !important }
     `}</style>
   );
 }

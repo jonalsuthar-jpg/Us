@@ -7,13 +7,14 @@
  * bottom left, the dice at the bottom right beside the two big buttons (Trade,
  * Roll / End turn), and my cards in one slim strip along the bottom.
  */
-import { DEV_INFO, RES_INFO, type AwardKind, type BuildOption, type Dev, type IsleState, type Mode, type Res, type SeatView, type TableView } from '@us/shared/isle';
+import { DEV_INFO, RES_INFO, sameSeat, type AwardKind, type BuildOption, type Dev, type IsleState, type Mode, type Res, type SeatView, type TableView } from '@us/shared/isle';
 import {
   ArrowLeftRight,
   Bot,
   Castle,
   ChevronLeft,
   Dice5,
+  Hammer,
   Hourglass,
   House,
   Map as MapIcon,
@@ -27,7 +28,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { HeldAwards } from './awards';
 import { ReplyBubble, type Shown } from './bubbles';
@@ -44,7 +45,7 @@ const ink = (color: string) => (color === '#EFE8D8' ? '#3B2A1E' : '#FFFFFF');
  * corner; their name on a ribbon of their colour; and under it their longest
  * road and knights, with any bonus card they hold. A gold arrow over whose turn it is.
  */
-export function PlayerBanner({
+function PlayerBannerView({
   s,
   thinking,
   bubble,
@@ -112,6 +113,12 @@ export function PlayerBanner({
   );
 }
 
+/** Drawn again only when something about them changes (the view rebuilds every seat on every move). */
+export const PlayerBanner = memo(
+  PlayerBannerView,
+  (a, b) => sameSeat(a.s, b.s) && a.thinking === b.thinking && a.bubble === b.bubble && a.onOpen === b.onOpen && a.onAward === b.onAward,
+);
+
 function CountCard({ n, tone, hot, title }: { n: number; tone: 'res' | 'dev'; hot?: boolean; title: string }) {
   return (
     <span
@@ -140,6 +147,8 @@ export function SideRail({
   onAwards,
   onToggleSound,
   onToggleMusic,
+  costs,
+  onCosts,
 }: {
   top: boolean;
   muted: boolean;
@@ -151,6 +160,9 @@ export function SideRail({
   onAwards: () => void;
   onToggleSound?: () => void;
   onToggleMusic?: () => void;
+  /** A phone: the build costs card, behind a button (where paid cards fly to). */
+  costs?: boolean;
+  onCosts?: () => void;
 }) {
   return (
     <div className="pointer-events-auto flex flex-col gap-2">
@@ -162,6 +174,13 @@ export function SideRail({
       <RoundButton label="Game log" onClick={onLog} active={showLog}>
         <ScrollText size={18} />
       </RoundButton>
+      {onCosts ? (
+        <span data-anchor="bank">
+          <RoundButton label="Build costs" onClick={onCosts} active={costs}>
+            <Hammer size={18} />
+          </RoundButton>
+        </span>
+      ) : null}
       <RoundButton label="Bonus cards" onClick={onAwards}>
         <Medal size={18} />
       </RoundButton>

@@ -53,6 +53,11 @@ export function gpuFit(): GpuFit {
       : tier === 'built-in'
         ? { tier, antialias: false, maxDpr: 1.5, quality: 'medium' }
         : { tier, antialias: false, maxDpr: 1, quality: 'low' };
+  // A phone (even one with a strong chip) has a small, dense screen and a chip that heats and slows: no
+  // antialiasing, at most 1.5x.
+  if (window.matchMedia?.('(pointer: coarse)').matches && Math.min(window.innerWidth, window.innerHeight) < 500) {
+    known = { ...known, antialias: false, maxDpr: Math.min(known.maxDpr, 1.5) };
+  }
   return known;
 }
 

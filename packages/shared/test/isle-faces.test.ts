@@ -47,10 +47,12 @@ describe('isle faces', () => {
     const asha = view.seats.find((x) => x.id === 'p1')!;
     expect(asha.face).toBe('guest-03');
     expect(view.seats.find((x) => x.id === 'bot:meera')!.face).toBe('bot-meera');
-    // A game saved before faces.
+    // A game saved before faces: the bots still have theirs, people have none.
     const old = JSON.parse(JSON.stringify(s)) as IsleState;
     for (const p of old.players) delete p.face;
-    expect(tableView(old, 0).seats.every((x) => x.face === null && x.away === false)).toBe(true);
+    const seats = tableView(old, 0).seats;
+    expect(seats.every((x) => x.face === (x.bot ? BOTS.find((b) => b.id === x.id)!.face : null) && x.away === false)).toBe(true);
+    expect(seats.filter((x) => x.face).map((x) => x.face).sort()).toEqual(['bot-kabir', 'bot-meera', 'bot-tara']);
   });
 
   it('only known faces are guest faces; a face without its painting has no picture', () => {
