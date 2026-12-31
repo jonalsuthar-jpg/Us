@@ -38,8 +38,8 @@ import {
 import { useCallManager, useChatKey, useChatMedia, useCouple, useCoupleData, useCoupleLive } from '@us/shared/react';
 import { router } from 'expo-router';
 import { Bell, BellOff, Check, ChevronLeft, ChevronRight, Link2, Phone, Play, Search, ShieldCheck, Star, Video } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Linking, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { createContext, type ComponentRef, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Linking, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinkCard, VoiceNote } from '@/components/chat/bubble';
 import { VideoViewer } from '@/components/chat/video-viewer';
@@ -92,193 +92,201 @@ export default function ChatInfo() {
   const name = nickname.data || partner.display_name;
   const partnerPhoto = photoOf(partnerSlot);
   const openInChat = (m: Message) => router.push({ pathname: '/talk', params: { jump: m.id } });
+  const scrollWatchers = useRef(new Set<() => void>()).current;
 
   return (
     <View className="flex-1 bg-paper">
-      <ScrollView contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 40 }} contentContainerClassName="gap-6 px-5">
-        <View className="flex-row items-center">
-          <IconButton label="Back" size="sm" onPress={() => router.back()}>
-            <ChevronLeft size={22} color={c.ink} />
-          </IconButton>
-        </View>
-
-        {/* Who */}
-        <View className="items-center gap-2">
-          <Pressable accessibilityRole="imagebutton" accessibilityLabel={`${partner.display_name}'s photo`} disabled={!partnerPhoto} onPress={() => partnerPhoto && setPhoto(partnerPhoto)}>
-            <Avatar name={partner.display_name} slot={partnerSlot} size="xl" online={partnerOnline} />
-          </Pressable>
-          <Display className="text-title">{name}</Display>
-          {nickname.data ? <Text className="text-small text-ink-muted">{partner.display_name}</Text> : null}
-          <Text className="text-small text-ink-soft">{`${partnerOnline ? 'Online' : 'Away'} · together ${daysTogether(couple.paired_at).toLocaleString()} days`}</Text>
-        </View>
-
-        {/* Quick actions */}
-        <View className="flex-row justify-between gap-2">
-          <Quick label="Voice" onPress={() => void calls.startCall('audio')} icon={<Phone size={20} color={c.ink} />} />
-          <Quick label="Video" onPress={() => void calls.startCall('video')} icon={<Video size={20} color={c.ink} />} />
-          <Quick label="Search" onPress={() => router.push({ pathname: '/talk', params: { search: '1' } })} icon={<Search size={20} color={c.ink} />} />
-          <Quick
-            label={muted ? 'Unmute' : 'Mute'}
-            onPress={() => {
-              const p = prefs.data;
-              if (!p) return;
-              const off = muted ? p.off.filter((k) => k !== 'messages') : [...p.off, 'messages'];
-              void prefs.mutate(() => saveNotificationPrefs(sb, me.id, { ...p, off })).catch(fail);
-            }}
-            icon={muted ? <BellOff size={20} color={c.ink} /> : <Bell size={20} color={c.ink} />}
-          />
-        </View>
-        {error ? <ErrorNote>{error}</ErrorNote> : null}
-
-        {/* Our chat in numbers */}
-        <Section title="Our chat in numbers">
-          {numbers.data ? (
-            <View className="flex-row flex-wrap justify-between gap-y-2">
-              <Stat value={numbers.data.mine.toLocaleString()} label="messages from you" />
-              <Stat value={numbers.data.theirs.toLocaleString()} label={`from ${name}`} />
-              <Stat value={numbers.data.calls.toLocaleString()} label={numbers.data.calls === 1 ? 'call' : 'calls'} />
-              <Stat value={formatCallTime(numbers.data.callMs)} label="talking" />
-              <Stat value={(numbers.data.photos + numbers.data.videos).toLocaleString()} label="photos and videos" />
-              <Stat value={numbers.data.voiceNotes.toLocaleString()} label="voice notes" />
-            </View>
-          ) : (
-            <View className="h-24 rounded-[18px] bg-paper-sunken" />
-          )}
-          {numbers.data ? (
-            <Text className="mt-2 text-small text-ink-soft">
-              {[
-                numbers.data.longestCallMs ? `Longest call: ${formatCallTime(numbers.data.longestCallMs)}.` : null,
-                numbers.data.topReaction ? `Your favourite reaction: ${numbers.data.topReaction.emoji}.` : null,
-                numbers.data.firstMessageAt ? `First message: ${formatDay(numbers.data.firstMessageAt)}.` : null,
-              ]
-                .filter(Boolean)
-                .join(' ')}
-            </Text>
-          ) : null}
-        </Section>
-
-        {/* Media, links, voice */}
-        <Section title="Shared">
-          <Segmented
-            label="Show"
-            options={[
-              { value: 'media', label: 'Media' },
-              { value: 'links', label: 'Links' },
-              { value: 'voice', label: 'Voice' },
-            ]}
-            value={tab}
-            onChange={setTab}
-          />
-          <View className="mt-3">
-            {tab === 'media' ? (
-              <>
-                <MediaGrid items={media.items} urls={urls} onPhoto={setPhoto} onVideo={setVideo} loading={mediaList.loading} />
-                <ShowOlder list={media} />
-              </>
-            ) : null}
-            {tab === 'links' ? <Links onOpenInChat={openInChat} onError={fail} /> : null}
-            {tab === 'voice' ? (
-              <View className="gap-2">
-                {voiceNotes.items.length ? (
-                  voiceNotes.items.map((m) => (
-                    <View key={m.id} className="rounded-[16px] bg-paper-raised px-3 py-2">
-                      <Text className="text-micro text-ink-muted">{`${m.sender_id === me.id ? 'You' : name} · ${formatDay(m.created_at)}`}</Text>
-                      <VoiceNote url={m.media_path ? urls[m.media_path] : undefined} durationMs={m.media_meta?.duration_ms} waveform={m.media_meta?.waveform} mine={false} />
-                    </View>
-                  ))
-                ) : (
-                  <Empty>{voice.loading ? 'Looking…' : 'No voice notes yet.'}</Empty>
-                )}
-                <ShowOlder list={voiceNotes} />
-              </View>
-            ) : null}
+      <ScrollWatch.Provider value={scrollWatchers}>
+        <ScrollView
+          contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 40 }}
+          contentContainerClassName="gap-6 px-5"
+          scrollEventThrottle={250}
+          onScroll={() => scrollWatchers.forEach((check) => check())}
+        >
+          <View className="flex-row items-center">
+            <IconButton label="Back" size="sm" onPress={() => router.back()}>
+              <ChevronLeft size={22} color={c.ink} />
+            </IconButton>
           </View>
-        </Section>
 
-        {/* Time capsules */}
-        <Section title="Time capsules">
-          {waiting.data?.waiting ? (
-            <View className="rounded-[16px] bg-gold-50 px-4 py-3">
-              <Text className="font-sans-semibold text-gold-800">{`💌 ${name} has sealed ${waiting.data.waiting === 1 ? 'a capsule' : `${waiting.data.waiting} capsules`} for you.`}</Text>
-              {waiting.data.nextAt ? <Text className="text-small text-gold-800">{`The next one opens ${formatCapsuleMoment(waiting.data.nextAt)}.`}</Text> : null}
-            </View>
-          ) : null}
-          {(myCapsules.data ?? []).map((cap) => {
-            const text = capsuleText(cap, cipher);
-            return (
-              <View key={cap.id} className="gap-2 rounded-[16px] bg-paper-raised px-4 py-3">
-                <Text className="text-micro text-ink-muted">{`Opens ${formatCapsuleMoment(cap.deliver_at)}`}</Text>
-                <Text numberOfLines={2}>{text ?? 'Sealed'}</Text>
-                <View className="flex-row flex-wrap gap-2">
-                  <Button variant="secondary" size="sm" disabled={text === null} onPress={() => text !== null && setCapsule({ capsule: cap, text })}>
-                    Edit
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onPress={() =>
-                      void myCapsules
-                        .mutate(async () => {
-                          const m = await openCapsuleNow(sb, cap.id);
-                          void notifyPartner(sb, { category: 'new_message', messageId: m.id });
-                        })
-                        .catch(fail)
-                    }
-                  >
-                    Open now
-                  </Button>
-                  <Button variant="quiet" size="sm" onPress={() => void myCapsules.mutate(() => cancelCapsule(sb, cap.id)).catch(fail)}>
-                    Cancel
-                  </Button>
-                </View>
+          {/* Who */}
+          <View className="items-center gap-2">
+            <Pressable accessibilityRole="imagebutton" accessibilityLabel={`${partner.display_name}'s photo`} disabled={!partnerPhoto} onPress={() => partnerPhoto && setPhoto(partnerPhoto)}>
+              <Avatar name={partner.display_name} slot={partnerSlot} size="xl" online={partnerOnline} />
+            </Pressable>
+            <Display className="text-title">{name}</Display>
+            {nickname.data ? <Text className="text-small text-ink-muted">{partner.display_name}</Text> : null}
+            <Text className="text-small text-ink-soft">{`${partnerOnline ? 'Online' : 'Away'} · together ${daysTogether(couple.paired_at).toLocaleString()} days`}</Text>
+          </View>
+
+          {/* Quick actions */}
+          <View className="flex-row justify-between gap-2">
+            <Quick label="Voice" onPress={() => void calls.startCall('audio')} icon={<Phone size={20} color={c.ink} />} />
+            <Quick label="Video" onPress={() => void calls.startCall('video')} icon={<Video size={20} color={c.ink} />} />
+            <Quick label="Search" onPress={() => router.push({ pathname: '/talk', params: { search: '1' } })} icon={<Search size={20} color={c.ink} />} />
+            <Quick
+              label={muted ? 'Unmute' : 'Mute'}
+              onPress={() => {
+                const p = prefs.data;
+                if (!p) return;
+                const off = muted ? p.off.filter((k) => k !== 'messages') : [...p.off, 'messages'];
+                void prefs.mutate(() => saveNotificationPrefs(sb, me.id, { ...p, off })).catch(fail);
+              }}
+              icon={muted ? <BellOff size={20} color={c.ink} /> : <Bell size={20} color={c.ink} />}
+            />
+          </View>
+          {error ? <ErrorNote>{error}</ErrorNote> : null}
+
+          {/* Our chat in numbers */}
+          <Section title="Our chat in numbers">
+            {numbers.data ? (
+              <View className="flex-row flex-wrap justify-between gap-y-2">
+                <Stat value={numbers.data.mine.toLocaleString()} label="messages from you" />
+                <Stat value={numbers.data.theirs.toLocaleString()} label={`from ${name}`} />
+                <Stat value={numbers.data.calls.toLocaleString()} label={numbers.data.calls === 1 ? 'call' : 'calls'} />
+                <Stat value={formatCallTime(numbers.data.callMs)} label="talking" />
+                <Stat value={(numbers.data.photos + numbers.data.videos).toLocaleString()} label="photos and videos" />
+                <Stat value={numbers.data.voiceNotes.toLocaleString()} label="voice notes" />
               </View>
-            );
-          })}
-          <Button variant="secondary" onPress={() => setCapsule('new')}>
-            Seal a new one 💌
-          </Button>
-        </Section>
+            ) : (
+              <View className="h-24 rounded-[18px] bg-paper-sunken" />
+            )}
+            {numbers.data ? (
+              <Text className="mt-2 text-small text-ink-soft">
+                {[
+                  numbers.data.longestCallMs ? `Longest call: ${formatCallTime(numbers.data.longestCallMs)}.` : null,
+                  numbers.data.topReaction ? `Your favourite reaction: ${numbers.data.topReaction.emoji}.` : null,
+                  numbers.data.firstMessageAt ? `First message: ${formatDay(numbers.data.firstMessageAt)}.` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+              </Text>
+            ) : null}
+          </Section>
 
-        {/* Saved and pinned */}
-        <Section title="Saved by you" icon={<Star size={16} color={c.inkSoft} />}>
-          <MessageRows items={saved.data ?? []} empty={saved.loading ? 'Looking…' : 'Press and hold a message and tap Save to keep it here. Only you see this list.'} meId={me.id} name={name} onPick={openInChat} />
-        </Section>
-        <Section title="Pinned">
-          <MessageRows items={pinned.data ?? []} empty={pinned.loading ? 'Looking…' : 'Nothing pinned.'} meId={me.id} name={name} onPick={openInChat} />
-        </Section>
+          {/* Media, links, voice */}
+          <Section title="Shared">
+            <Segmented
+              label="Show"
+              options={[
+                { value: 'media', label: 'Media' },
+                { value: 'links', label: 'Links' },
+                { value: 'voice', label: 'Voice' },
+              ]}
+              value={tab}
+              onChange={setTab}
+            />
+            <View className="mt-3">
+              {tab === 'media' ? (
+                <>
+                  <MediaGrid items={media.items} urls={urls} onPhoto={setPhoto} onVideo={setVideo} loading={mediaList.loading} />
+                  <LoadOlder list={media} />
+                </>
+              ) : null}
+              {tab === 'links' ? <Links onOpenInChat={openInChat} onError={fail} /> : null}
+              {tab === 'voice' ? (
+                <View className="gap-2">
+                  {voiceNotes.items.length ? (
+                    voiceNotes.items.map((m) => (
+                      <View key={m.id} className="rounded-[16px] bg-paper-raised px-3 py-2">
+                        <Text className="text-micro text-ink-muted">{`${m.sender_id === me.id ? 'You' : name} · ${formatDay(m.created_at)}`}</Text>
+                        <VoiceNote url={m.media_path ? urls[m.media_path] : undefined} durationMs={m.media_meta?.duration_ms} waveform={m.media_meta?.waveform} mine={false} />
+                      </View>
+                    ))
+                  ) : (
+                    <Empty>{voice.loading ? 'Looking…' : 'No voice notes yet.'}</Empty>
+                  )}
+                  <LoadOlder list={voiceNotes} />
+                </View>
+              ) : null}
+            </View>
+          </Section>
 
-        {/* Look */}
-        <Section title="Chat theme">
-          <Text className="mb-2 text-small text-ink-soft">{`Both of you see it. Your bubbles keep your colours.`}</Text>
-          <View className="flex-row flex-wrap gap-3">
-            {CHAT_THEME_ORDER.map((t) => {
-              const on = (theme.data ?? 'paper') === t;
+          {/* Time capsules */}
+          <Section title="Time capsules">
+            {waiting.data?.waiting ? (
+              <View className="rounded-[16px] bg-gold-50 px-4 py-3">
+                <Text className="font-sans-semibold text-gold-800">{`💌 ${name} has sealed ${waiting.data.waiting === 1 ? 'a capsule' : `${waiting.data.waiting} capsules`} for you.`}</Text>
+                {waiting.data.nextAt ? <Text className="text-small text-gold-800">{`The next one opens ${formatCapsuleMoment(waiting.data.nextAt)}.`}</Text> : null}
+              </View>
+            ) : null}
+            {(myCapsules.data ?? []).map((cap) => {
+              const text = capsuleText(cap, cipher);
               return (
-                <Pressable
-                  key={t}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: on }}
-                  accessibilityLabel={`${CHAT_THEMES[t].label} theme`}
-                  onPress={() => void theme.mutate(() => setChatTheme(sb, { coupleId: couple.id, me: me.id }, t as ChatTheme)).catch(fail)}
-                  className="items-center gap-1"
-                >
-                  <View className={cn('h-12 w-12 items-center justify-center rounded-full border-2', on ? 'border-rose-500' : 'border-paper-edge')} style={{ backgroundColor: CHAT_THEMES[t].swatch }}>
-                    {on ? <Check size={18} color={t === 'night' ? '#fff' : c.ink} /> : null}
+                <View key={cap.id} className="gap-2 rounded-[16px] bg-paper-raised px-4 py-3">
+                  <Text className="text-micro text-ink-muted">{`Opens ${formatCapsuleMoment(cap.deliver_at)}`}</Text>
+                  <Text numberOfLines={2}>{text ?? 'Sealed'}</Text>
+                  <View className="flex-row flex-wrap gap-2">
+                    <Button variant="secondary" size="sm" disabled={text === null} onPress={() => text !== null && setCapsule({ capsule: cap, text })}>
+                      Edit
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onPress={() =>
+                        void myCapsules
+                          .mutate(async () => {
+                            const m = await openCapsuleNow(sb, cap.id);
+                            void notifyPartner(sb, { category: 'new_message', messageId: m.id });
+                          })
+                          .catch(fail)
+                      }
+                    >
+                      Open now
+                    </Button>
+                    <Button variant="quiet" size="sm" onPress={() => void myCapsules.mutate(() => cancelCapsule(sb, cap.id)).catch(fail)}>
+                      Cancel
+                    </Button>
                   </View>
-                  <Text className="text-micro text-ink-soft">{CHAT_THEMES[t].label}</Text>
-                </Pressable>
+                </View>
               );
             })}
-          </View>
-        </Section>
+            <Button variant="secondary" onPress={() => setCapsule('new')}>
+              Seal a new one 💌
+            </Button>
+          </Section>
 
-        {/* More */}
-        <Section title="More">
-          <Row label="Nickname" detail={nickname.data ? `“${nickname.data}”, only you see it` : `What you call ${partner.display_name}, only you see it`} onPress={() => setNaming(true)} />
-          <Row label="Notifications" detail={muted ? 'Messages are muted' : 'Sounds, quiet hours, previews'} onPress={() => router.push('/settings')} icon={<Bell size={18} color={c.inkSoft} />} />
-          <Row label="Chat security" detail="Your devices and safety codes" onPress={() => router.push('/settings')} icon={<ShieldCheck size={18} color={c.inkSoft} />} />
-        </Section>
-      </ScrollView>
+          {/* Saved and pinned */}
+          <Section title="Saved by you" icon={<Star size={16} color={c.inkSoft} />}>
+            <MessageRows items={saved.data ?? []} empty={saved.loading ? 'Looking…' : 'Press and hold a message and tap Save to keep it here. Only you see this list.'} meId={me.id} name={name} onPick={openInChat} />
+          </Section>
+          <Section title="Pinned">
+            <MessageRows items={pinned.data ?? []} empty={pinned.loading ? 'Looking…' : 'Nothing pinned.'} meId={me.id} name={name} onPick={openInChat} />
+          </Section>
+
+          {/* Look */}
+          <Section title="Chat theme">
+            <Text className="mb-2 text-small text-ink-soft">{`Both of you see it. Your bubbles keep your colours.`}</Text>
+            <View className="flex-row flex-wrap gap-3">
+              {CHAT_THEME_ORDER.map((t) => {
+                const on = (theme.data ?? 'paper') === t;
+                return (
+                  <Pressable
+                    key={t}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: on }}
+                    accessibilityLabel={`${CHAT_THEMES[t].label} theme`}
+                    onPress={() => void theme.mutate(() => setChatTheme(sb, { coupleId: couple.id, me: me.id }, t as ChatTheme)).catch(fail)}
+                    className="items-center gap-1"
+                  >
+                    <View className={cn('h-12 w-12 items-center justify-center rounded-full border-2', on ? 'border-rose-500' : 'border-paper-edge')} style={{ backgroundColor: CHAT_THEMES[t].swatch }}>
+                      {on ? <Check size={18} color={t === 'night' ? '#fff' : c.ink} /> : null}
+                    </View>
+                    <Text className="text-micro text-ink-soft">{CHAT_THEMES[t].label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </Section>
+
+          {/* More */}
+          <Section title="More">
+            <Row label="Nickname" detail={nickname.data ? `“${nickname.data}”, only you see it` : `What you call ${partner.display_name}, only you see it`} onPress={() => setNaming(true)} />
+            <Row label="Notifications" detail={muted ? 'Messages are muted' : 'Sounds, quiet hours, previews'} onPress={() => router.push('/settings')} icon={<Bell size={18} color={c.inkSoft} />} />
+            <Row label="Chat security" detail="Your devices and safety codes" onPress={() => router.push('/settings')} icon={<ShieldCheck size={18} color={c.inkSoft} />} />
+          </Section>
+        </ScrollView>
+      </ScrollWatch.Provider>
 
       <CapsuleSheet
         open={capsule !== null}
@@ -339,17 +347,22 @@ function Empty({ children }: { children: ReactNode }) {
   return <Text className="py-4 text-center text-small text-ink-muted">{children}</Text>;
 }
 
-interface Older {
-  items: Message[];
+/** Where a list is in loading its older pages. */
+interface Pager {
   hasMore: boolean;
   loading: boolean;
+  /** The last page failed: wait for a tap rather than trying again by itself. */
+  failed: boolean;
   loadMore: () => void;
+  retry: () => void;
 }
 
-/** The first page as loaded (and kept fresh) by useCoupleData, with older pages added on as asked for. */
-function useOlder(first: MessagePage | undefined, fetchPage: (before: string) => Promise<MessagePage>, onError: (e: unknown) => void): Older {
+/** The first page as loaded (and kept fresh) by useCoupleData, with older pages added on as they scroll into view. */
+function useOlder(first: MessagePage | undefined, fetchPage: (before: string) => Promise<MessagePage>, onError: (e: unknown) => void): Pager & { items: Message[] } {
   const [older, setOlder] = useState<MessagePage | null>(null);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const busy = useRef(false);
   const start = first?.before ?? null;
   const startRef = useRef(start);
   // The first page moved (a new message, a reload): older pages start again from its end.
@@ -365,26 +378,63 @@ function useOlder(first: MessagePage | undefined, fetchPage: (before: string) =>
   }, [first, older]);
   const before = older ? older.before : start;
   const loadMore = () => {
-    if (!before || loading) return;
+    if (!before || busy.current || failed) return;
     const from = startRef.current;
+    busy.current = true;
     setLoading(true);
     fetchPage(before)
       .then((p) => {
         if (startRef.current === from) setOlder((o) => ({ items: [...(o?.items ?? []), ...p.items], before: p.before }));
       })
-      .catch(onError)
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        setFailed(true);
+        onError(e);
+      })
+      .finally(() => {
+        busy.current = false;
+        setLoading(false);
+      });
   };
-  return { items, hasMore: !!before, loading, loadMore };
+  return { items, hasMore: !!before, loading, failed, loadMore, retry: () => setFailed(false) };
 }
 
-function ShowOlder({ list, label = 'Show older' }: { list: Pick<Older, 'hasMore' | 'loading' | 'loadMore'>; label?: string }) {
+/** The page's scroll view calls each of these as it scrolls. */
+const ScrollWatch = createContext<Set<() => void> | null>(null);
+
+/** Sits under a list and loads the next older page once it's near the screen (and again while it stays there). */
+function LoadOlder({ list }: { list: Pager }) {
+  const c = usePalette();
+  const { height } = useWindowDimensions();
+  const watchers = useContext(ScrollWatch);
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  const latest = useRef(list);
+  latest.current = list;
+  const check = useCallback(() => {
+    const l = latest.current;
+    if (!l.hasMore || l.loading || l.failed) return;
+    ref.current?.measureInWindow((_x, y) => y < height + 600 && latest.current.loadMore());
+  }, [height]);
+  useEffect(() => {
+    if (!watchers) return;
+    watchers.add(check);
+    return () => {
+      watchers.delete(check);
+    };
+  }, [watchers, check]);
+  // A page landed or a retry was asked for: the end may still be in view.
+  useEffect(() => {
+    if (!list.loading && !list.failed) check();
+  }, [list.loading, list.failed, check]);
   if (!list.hasMore) return null;
   return (
-    <View className="mt-3 items-center">
-      <Button variant="secondary" size="sm" loading={list.loading} onPress={list.loadMore}>
-        {label}
-      </Button>
+    <View ref={ref} onLayout={check} className="mt-3 min-h-9 items-center justify-center">
+      {list.failed ? (
+        <Button variant="secondary" size="sm" onPress={list.retry}>
+          Try again
+        </Button>
+      ) : list.loading ? (
+        <ActivityIndicator color={c.inkMuted} />
+      ) : null}
     </View>
   );
 }
@@ -448,6 +498,8 @@ function Links({ onOpenInChat, onError }: { onOpenInChat: (m: Message) => void; 
   const [done, setDone] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
   const [more, setMore] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const busy = useRef(false);
   const stopRef = useRef<AbortController | null>(null);
   useEffect(() => {
     const stop = new AbortController();
@@ -467,7 +519,8 @@ function Links({ onOpenInChat, onError }: { onOpenInChat: (m: Message) => void; 
   }, [sb, couple.id, me.id, cipher]);
   const loadMore = () => {
     const stop = stopRef.current;
-    if (!cursor || more || !stop) return;
+    if (!cursor || busy.current || failed || !stop) return;
+    busy.current = true;
     setMore(true);
     void scanLinks(sb, couple.id, me.id, cipher, { signal: stop.signal, before: cursor })
       .then((r) => {
@@ -475,8 +528,14 @@ function Links({ onOpenInChat, onError }: { onOpenInChat: (m: Message) => void; 
         setFound((f) => [...f, ...r.found]);
         setCursor(r.before);
       })
-      .catch(onError)
-      .finally(() => setMore(false));
+      .catch((e) => {
+        setFailed(true);
+        onError(e);
+      })
+      .finally(() => {
+        busy.current = false;
+        setMore(false);
+      });
   };
   if (!found.length) return <Empty>{done ? 'No links yet.' : 'Looking through your messages…'}</Empty>;
   return (
@@ -503,7 +562,7 @@ function Links({ onOpenInChat, onError }: { onOpenInChat: (m: Message) => void; 
         );
       })}
       {!done ? <Empty>Still looking…</Empty> : null}
-      {done ? <ShowOlder list={{ hasMore: !!cursor, loading: more, loadMore }} label="Show older links" /> : null}
+      {done ? <LoadOlder list={{ hasMore: !!cursor, loading: more, failed, loadMore, retry: () => setFailed(false) }} /> : null}
     </View>
   );
 }

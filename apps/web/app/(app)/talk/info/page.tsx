@@ -177,7 +177,7 @@ function ChatInfo() {
           {tab === 'media' ? (
             <>
               <MediaGrid items={media.items} urls={urls} loading={mediaList.loading} onPhoto={setPhoto} onVideo={setVideo} />
-              <ShowOlder list={media} />
+              <LoadOlder list={media} what="older photos and videos" />
             </>
           ) : null}
           {tab === 'links' ? <Links onOpenInChat={openInChat} onError={fail} /> : null}
@@ -197,7 +197,7 @@ function ChatInfo() {
               <Empty>{voice.loading ? 'Looking…' : 'No voice notes yet.'}</Empty>
             )
           ) : null}
-          {tab === 'voice' ? <ShowOlder list={voiceNotes} /> : null}
+          {tab === 'voice' ? <LoadOlder list={voiceNotes} what="older voice notes" /> : null}
         </div>
       </Section>
 
@@ -348,17 +348,22 @@ function Empty({ children }: { children: ReactNode }) {
   return <p className="py-6 text-center text-small text-ink-muted">{children}</p>;
 }
 
-interface Older {
-  items: Message[];
+/** Where a list is in loading its older pages. */
+interface Pager {
   hasMore: boolean;
   loading: boolean;
+  /** The last page failed: wait for a tap rather than trying again by itself. */
+  failed: boolean;
   loadMore: () => void;
+  retry: () => void;
 }
 
-/** The first page as loaded (and kept fresh) by useCoupleData, with older pages added on as asked for. */
-function useOlder(first: MessagePage | undefined, fetchPage: (before: string) => Promise<MessagePage>, onError: (e: unknown) => void): Older {
+/** The first page as loaded (and kept fresh) by useCoupleData, with older pages added on as they scroll into view. */
+function useOlder(first: MessagePage | undefined, fetchPage: (before: string) => Promise<MessagePage>, onError: (e: unknown) => void): Pager & { items: Message[] } {
   const [older, setOlder] = useState<MessagePage | null>(null);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const busy = useRef(false);
   const start = first?.before ?? null;
   const startRef = useRef(start);
   // The first page moved (a new message, a reload): older pages start again from its end.
@@ -374,26 +379,52 @@ function useOlder(first: MessagePage | undefined, fetchPage: (before: string) =>
   }, [first, older]);
   const before = older ? older.before : start;
   const loadMore = () => {
-    if (!before || loading) return;
+    if (!before || busy.current || failed) return;
     const from = startRef.current;
+    busy.current = true;
     setLoading(true);
     fetchPage(before)
       .then((p) => {
         if (startRef.current === from) setOlder((o) => ({ items: [...(o?.items ?? []), ...p.items], before: p.before }));
       })
-      .catch(onError)
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        setFailed(true);
+        onError(e);
+      })
+      .finally(() => {
+        busy.current = false;
+        setLoading(false);
+      });
   };
-  return { items, hasMore: !!before, loading, loadMore };
+  return { items, hasMore: !!before, loading, failed, loadMore, retry: () => setFailed(false) };
 }
 
-function ShowOlder({ list, label = 'Show older' }: { list: Pick<Older, 'hasMore' | 'loading' | 'loadMore'>; label?: string }) {
-  if (!list.hasMore) return null;
+/** Sits under a list and loads the next older page as it comes into view (and again while it stays in view). */
+function LoadOlder({ list, what = 'older' }: { list: Pager; what?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const latest = useRef(list);
+  latest.current = list;
+  const { hasMore, loading, failed } = list;
+  // A fresh observer reports at once whether it's in view, so a page that didn't fill the screen leads straight to the next.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !hasMore || loading || failed) return;
+    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && latest.current.loadMore(), { rootMargin: '0px 0px 600px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasMore, loading, failed]);
+  if (!hasMore) return null;
   return (
-    <div className="mt-3 flex justify-center">
-      <Button variant="secondary" size="sm" loading={list.loading} onClick={list.loadMore}>
-        {label}
-      </Button>
+    <div ref={ref} className="mt-3 flex min-h-9 items-center justify-center">
+      {failed ? (
+        <Button variant="secondary" size="sm" onClick={list.retry}>
+          Try again
+        </Button>
+      ) : loading ? (
+        <p role="status" className="text-small text-ink-muted">
+          Loading {what}…
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -461,6 +492,8 @@ function Links({ onOpenInChat, onError }: { onOpenInChat: (m: Message) => void; 
   const [done, setDone] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
   const [more, setMore] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const busy = useRef(false);
   const stopRef = useRef<AbortController | null>(null);
   useEffect(() => {
     const stop = new AbortController();
@@ -480,7 +513,8 @@ function Links({ onOpenInChat, onError }: { onOpenInChat: (m: Message) => void; 
   }, [sb, couple.id, me.id, cipher]);
   const loadMore = () => {
     const stop = stopRef.current;
-    if (!cursor || more || !stop) return;
+    if (!cursor || busy.current || failed || !stop) return;
+    busy.current = true;
     setMore(true);
     void scanLinks(sb, couple.id, me.id, cipher, { signal: stop.signal, before: cursor })
       .then((r) => {
@@ -488,8 +522,14 @@ function Links({ onOpenInChat, onError }: { onOpenInChat: (m: Message) => void; 
         setFound((f) => [...f, ...r.found]);
         setCursor(r.before);
       })
-      .catch(onError)
-      .finally(() => setMore(false));
+      .catch((e) => {
+        setFailed(true);
+        onError(e);
+      })
+      .finally(() => {
+        busy.current = false;
+        setMore(false);
+      });
   };
   if (!found.length) return <Empty>{done ? 'No links yet.' : 'Looking through your messages…'}</Empty>;
   return (
@@ -515,7 +555,7 @@ function Links({ onOpenInChat, onError }: { onOpenInChat: (m: Message) => void; 
         })}
         {!done ? <Empty>Still looking…</Empty> : null}
       </ul>
-      {done ? <ShowOlder list={{ hasMore: !!cursor, loading: more, loadMore }} label="Show older links" /> : null}
+      {done ? <LoadOlder list={{ hasMore: !!cursor, loading: more, failed, loadMore, retry: () => setFailed(false) }} what="older links" /> : null}
     </>
   );
 }
