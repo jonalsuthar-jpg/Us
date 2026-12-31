@@ -34,12 +34,13 @@ import {
   openCapsuleNow,
   type Capsule,
   type Message,
+  type MessagePage,
 } from '@us/shared';
 import { useCallManager, useChatKey, useChatMedia, useCouple, useCoupleData, useCoupleLive, useFeature } from '@us/shared/react';
 import { Bell, BellOff, Check, ChevronLeft, ChevronRight, Link2, Phone, Play, Search, ShieldCheck, Star, Video } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FeatureOff } from '@/components/app/feature-off';
 import { ErrorNote } from '@/components/app/module-header';
 import { LinkCard, VoicePlayer } from '@/components/chat/bubble';
@@ -85,11 +86,12 @@ function ChatInfo() {
   const waiting = useCoupleData(CAPSULE_TOPIC, () => capsulesWaiting(sb), [sb, 'waiting']);
   const [capsule, setCapsule] = useState<{ capsule: Capsule; text: string } | null | 'new'>(null);
 
-  const media = mediaList.data ?? [];
-  const urls = useChatMedia([...media, ...(voice.data ?? [])]);
+  const fail = (e: unknown) => setError((e as Error).message);
+  const media = useOlder(mediaList.data, (before) => listChatMedia(sb, couple.id, me.id, cipher, before), fail);
+  const voiceNotes = useOlder(voice.data, (before) => listVoiceNotes(sb, couple.id, me.id, cipher, before), fail);
+  const urls = useChatMedia([...media.items, ...voiceNotes.items]);
   const name = nickname.data || partner.display_name;
   const partnerPhoto = photoOf(partnerSlot);
-  const fail = (e: unknown) => setError((e as Error).message);
   const openInChat = (m: Message) => router.push(`/talk?jump=${m.id}`);
 
   useEffect(() => {
@@ -172,12 +174,17 @@ function ChatInfo() {
           onChange={setTab}
         />
         <div className="mt-3">
-          {tab === 'media' ? <MediaGrid items={media} urls={urls} loading={mediaList.loading} onPhoto={setPhoto} onVideo={setVideo} /> : null}
-          {tab === 'links' ? <Links onOpenInChat={openInChat} /> : null}
+          {tab === 'media' ? (
+            <>
+              <MediaGrid items={media.items} urls={urls} loading={mediaList.loading} onPhoto={setPhoto} onVideo={setVideo} />
+              <ShowOlder list={media} />
+            </>
+          ) : null}
+          {tab === 'links' ? <Links onOpenInChat={openInChat} onError={fail} /> : null}
           {tab === 'voice' ? (
-            (voice.data ?? []).length ? (
+            voiceNotes.items.length ? (
               <ul className="space-y-2">
-                {voice.data!.map((m) => (
+                {voiceNotes.items.map((m) => (
                   <li key={m.id} className="rounded-sheet bg-paper-raised px-3 py-2">
                     <p className="text-micro text-ink-muted">
                       {m.sender_id === me.id ? 'You' : name} · {formatDay(m.created_at)}
@@ -190,6 +197,7 @@ function ChatInfo() {
               <Empty>{voice.loading ? 'Looking…' : 'No voice notes yet.'}</Empty>
             )
           ) : null}
+          {tab === 'voice' ? <ShowOlder list={voiceNotes} /> : null}
         </div>
       </Section>
 
@@ -340,6 +348,56 @@ function Empty({ children }: { children: ReactNode }) {
   return <p className="py-6 text-center text-small text-ink-muted">{children}</p>;
 }
 
+interface Older {
+  items: Message[];
+  hasMore: boolean;
+  loading: boolean;
+  loadMore: () => void;
+}
+
+/** The first page as loaded (and kept fresh) by useCoupleData, with older pages added on as asked for. */
+function useOlder(first: MessagePage | undefined, fetchPage: (before: string) => Promise<MessagePage>, onError: (e: unknown) => void): Older {
+  const [older, setOlder] = useState<MessagePage | null>(null);
+  const [loading, setLoading] = useState(false);
+  const start = first?.before ?? null;
+  const startRef = useRef(start);
+  // The first page moved (a new message, a reload): older pages start again from its end.
+  useEffect(() => {
+    startRef.current = start;
+    setOlder(null);
+  }, [start]);
+  const items = useMemo(() => {
+    const out = [...(first?.items ?? [])];
+    const seen = new Set(out.map((m) => m.id));
+    for (const m of older?.items ?? []) if (!seen.has(m.id)) out.push(m);
+    return out;
+  }, [first, older]);
+  const before = older ? older.before : start;
+  const loadMore = () => {
+    if (!before || loading) return;
+    const from = startRef.current;
+    setLoading(true);
+    fetchPage(before)
+      .then((p) => {
+        if (startRef.current === from) setOlder((o) => ({ items: [...(o?.items ?? []), ...p.items], before: p.before }));
+      })
+      .catch(onError)
+      .finally(() => setLoading(false));
+  };
+  return { items, hasMore: !!before, loading, loadMore };
+}
+
+function ShowOlder({ list, label = 'Show older' }: { list: Pick<Older, 'hasMore' | 'loading' | 'loadMore'>; label?: string }) {
+  if (!list.hasMore) return null;
+  return (
+    <div className="mt-3 flex justify-center">
+      <Button variant="secondary" size="sm" loading={list.loading} onClick={list.loadMore}>
+        {label}
+      </Button>
+    </div>
+  );
+}
+
 function Row({ label, detail, icon, href, onClick }: { label: string; detail?: string; icon?: ReactNode; href?: string; onClick?: () => void }) {
   const body = (
     <>
@@ -396,46 +454,69 @@ function MediaGrid({ items, urls, loading, onPhoto, onVideo }: { items: Message[
 }
 
 /** Links in our messages, found in this browser as the thread is read. */
-function Links({ onOpenInChat }: { onOpenInChat: (m: Message) => void }) {
+function Links({ onOpenInChat, onError }: { onOpenInChat: (m: Message) => void; onError: (e: unknown) => void }) {
   const { sb, couple, me } = useCouple();
   const { cipher } = useChatKey();
   const [found, setFound] = useState<Message[]>([]);
   const [done, setDone] = useState(false);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
+  const stopRef = useRef<AbortController | null>(null);
   useEffect(() => {
     const stop = new AbortController();
+    stopRef.current = stop;
     setDone(false);
+    setCursor(null);
     void scanLinks(sb, couple.id, me.id, cipher, {
       signal: stop.signal,
       onProgress: (f, d) => {
         setFound(f);
         setDone(d);
       },
-    }).catch(() => setDone(true));
+    })
+      .then((r) => !stop.signal.aborted && setCursor(r.before))
+      .catch(() => setDone(true));
     return () => stop.abort();
   }, [sb, couple.id, me.id, cipher]);
+  const loadMore = () => {
+    const stop = stopRef.current;
+    if (!cursor || more || !stop) return;
+    setMore(true);
+    void scanLinks(sb, couple.id, me.id, cipher, { signal: stop.signal, before: cursor })
+      .then((r) => {
+        if (stop.signal.aborted) return;
+        setFound((f) => [...f, ...r.found]);
+        setCursor(r.before);
+      })
+      .catch(onError)
+      .finally(() => setMore(false));
+  };
   if (!found.length) return <Empty>{done ? 'No links yet.' : 'Looking through your messages…'}</Empty>;
   return (
-    <ul className="space-y-2">
-      {found.map((m) => {
-        const card = linkPreviewOf(m.media_meta);
-        const url = card?.url ?? firstLink(m.body);
-        return (
-          <li key={m.id} className="rounded-sheet bg-paper-raised p-3">
-            {card ? (
-              <LinkCard preview={card} />
-            ) : (
-              <a href={url ?? '#'} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 text-small text-teal-800 underline dark:text-teal-200">
-                <Link2 className="h-4 w-4 shrink-0" /> <span className="truncate">{url}</span>
-              </a>
-            )}
-            <button type="button" onClick={() => onOpenInChat(m)} className="mt-1 text-micro text-ink-muted hover:text-ink">
-              {formatDay(m.created_at)} · Show in chat
-            </button>
-          </li>
-        );
-      })}
-      {!done ? <Empty>Still looking…</Empty> : null}
-    </ul>
+    <>
+      <ul className="space-y-2">
+        {found.map((m) => {
+          const card = linkPreviewOf(m.media_meta);
+          const url = card?.url ?? firstLink(m.body);
+          return (
+            <li key={m.id} className="rounded-sheet bg-paper-raised p-3">
+              {card ? (
+                <LinkCard preview={card} />
+              ) : (
+                <a href={url ?? '#'} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 text-small text-teal-800 underline dark:text-teal-200">
+                  <Link2 className="h-4 w-4 shrink-0" /> <span className="truncate">{url}</span>
+                </a>
+              )}
+              <button type="button" onClick={() => onOpenInChat(m)} className="mt-1 text-micro text-ink-muted hover:text-ink">
+                {formatDay(m.created_at)} · Show in chat
+              </button>
+            </li>
+          );
+        })}
+        {!done ? <Empty>Still looking…</Empty> : null}
+      </ul>
+      {done ? <ShowOlder list={{ hasMore: !!cursor, loading: more, loadMore }} label="Show older links" /> : null}
+    </>
   );
 }
 

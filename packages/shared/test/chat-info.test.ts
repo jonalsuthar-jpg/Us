@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCallTime, summarizeChat } from '../src/api/chat-info';
+import { formatCallTime, pageCursor, summarizeChat } from '../src/api/chat-info';
 import { chatBackground, CHAT_THEME_ORDER, CHAT_THEMES, isChatTheme, isDarkChat } from '../src/chat-themes';
 
 describe('our chat in numbers', () => {
@@ -43,5 +43,21 @@ describe('chat themes', () => {
     expect(isChatTheme('purple')).toBe(false);
     expect(isDarkChat('night', 'light')).toBe(true);
     expect(isDarkChat('rose', 'light')).toBe(false);
+  });
+});
+
+describe('older pages of what we shared', () => {
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ created_at: new Date(Date.UTC(2026, 11, 30) - i * 60_000).toISOString() }));
+  it('carries on from the last row of a full page', () => {
+    expect(pageCursor(rows(3), 3)).toBe(rows(3)[2]!.created_at);
+  });
+  it('stops when a page comes back short', () => {
+    expect(pageCursor(rows(2), 3)).toBeNull();
+    expect(pageCursor([], 3)).toBeNull();
+  });
+  it('goes on past a full page even when every row in it is hidden from me', () => {
+    // Worked out from what the server sent, before hiding, so nothing visible is needed.
+    const page = rows(60);
+    expect(pageCursor(page, 60)).toBe(page[59]!.created_at);
   });
 });

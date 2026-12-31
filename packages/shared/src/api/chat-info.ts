@@ -27,21 +27,33 @@ function unwrap<T>({ data, error }: { data: T | null; error: unknown }): T {
 // ------------------------------------------------------------------ media ---
 
 export const MEDIA_PAGE = 60;
+export const VOICE_PAGE = 40;
 
-/** Photos and videos, newest first, a page at a time (pass the oldest created_at to go back). */
-export async function listChatMedia(sb: UsClient, coupleId: string, me: string, cipher: ChatCipher | null, before?: string): Promise<Message[]> {
+/** A page of messages, and where the next older page starts (null when there is none). */
+export interface MessagePage {
+  items: Message[];
+  before: string | null;
+}
+
+/** Where the next page starts: the last row read when the page came back full, hidden rows included, so a page of only hidden rows still goes on. */
+export function pageCursor(rows: Pick<Message, 'created_at'>[], limit: number): string | null {
+  return rows.length >= limit ? rows[rows.length - 1]!.created_at : null;
+}
+
+/** Photos and videos, newest first, a page at a time (pass the page's `before` to go back). */
+export async function listChatMedia(sb: UsClient, coupleId: string, me: string, cipher: ChatCipher | null, before?: string): Promise<MessagePage> {
   let q = sb.from('messages').select(SELECT).eq('couple_id', coupleId).in('media_kind', ['image', 'video']).is('deleted_at', null).order('created_at', { ascending: false }).limit(MEDIA_PAGE);
   if (before) q = q.lt('created_at', before);
   const rows = unwrap(await q) as Message[];
-  return openMessages(rows.filter((m) => !hiddenFor(m, me)), cipher);
+  return { items: openMessages(rows.filter((m) => !hiddenFor(m, me)), cipher), before: pageCursor(rows, MEDIA_PAGE) };
 }
 
-/** Voice notes, newest first. */
-export async function listVoiceNotes(sb: UsClient, coupleId: string, me: string, cipher: ChatCipher | null, before?: string): Promise<Message[]> {
-  let q = sb.from('messages').select(SELECT).eq('couple_id', coupleId).eq('media_kind', 'audio').is('deleted_at', null).order('created_at', { ascending: false }).limit(40);
+/** Voice notes, newest first, a page at a time. */
+export async function listVoiceNotes(sb: UsClient, coupleId: string, me: string, cipher: ChatCipher | null, before?: string): Promise<MessagePage> {
+  let q = sb.from('messages').select(SELECT).eq('couple_id', coupleId).eq('media_kind', 'audio').is('deleted_at', null).order('created_at', { ascending: false }).limit(VOICE_PAGE);
   if (before) q = q.lt('created_at', before);
   const rows = unwrap(await q) as Message[];
-  return openMessages(rows.filter((m) => !hiddenFor(m, me)), cipher);
+  return { items: openMessages(rows.filter((m) => !hiddenFor(m, me)), cipher), before: pageCursor(rows, VOICE_PAGE) };
 }
 
 const SCAN_PAGE = 500;
@@ -49,29 +61,39 @@ const LINKS_LIMIT = 100;
 
 /**
  * Messages with a link, newest first. The text is encrypted, so the thread
- * is read here a page at a time, reporting what's found as it goes.
+ * is read here a page at a time, reporting what's found as it goes. Stops at
+ * `limit` links; `before` in the result is where to carry on (null at the
+ * start of the thread).
  */
 export async function scanLinks(
   sb: UsClient,
   coupleId: string,
   me: string,
   cipher: ChatCipher | null,
-  opts: { onProgress?: (found: Message[], done: boolean) => void; signal?: AbortSignal } = {},
-): Promise<Message[]> {
+  opts: { onProgress?: (found: Message[], done: boolean) => void; signal?: AbortSignal; before?: string; limit?: number } = {},
+): Promise<{ found: Message[]; before: string | null }> {
+  const limit = opts.limit ?? LINKS_LIMIT;
   const found: Message[] = [];
-  let before: string | undefined;
+  let before = opts.before;
   for (;;) {
     let q = sb.from('messages').select(SELECT).eq('couple_id', coupleId).eq('kind', 'text').is('media_kind', null).is('deleted_at', null).order('created_at', { ascending: false }).limit(SCAN_PAGE);
     if (before) q = q.lt('created_at', before);
     const rows = unwrap(await q) as Message[];
-    if (opts.signal?.aborted) return found;
+    if (opts.signal?.aborted) return { found, before: null };
+    // Stopping partway through a page carries on just after the last message looked at.
+    let stoppedAt: string | null = null;
     for (const m of openMessages(rows, cipher)) {
-      if (found.length < LINKS_LIMIT && !hiddenFor(m, me) && (linkPreviewOf(m.media_meta) || firstLink(m.body))) found.push(m);
+      if (!hiddenFor(m, me) && (linkPreviewOf(m.media_meta) || firstLink(m.body))) found.push(m);
+      if (found.length >= limit) {
+        stoppedAt = m.created_at;
+        break;
+      }
     }
-    const done = rows.length < SCAN_PAGE || found.length >= LINKS_LIMIT;
+    const next = stoppedAt ?? pageCursor(rows, SCAN_PAGE);
+    const done = !next || found.length >= limit;
     opts.onProgress?.([...found], done);
-    if (done) return found;
-    before = rows[rows.length - 1]!.created_at;
+    if (done) return { found, before: next };
+    before = next;
   }
 }
 
